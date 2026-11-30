@@ -33,6 +33,10 @@ export function TopBar() {
   }, [])
 
   useEffect(() => {
+    if (route.name === 'messages') {
+      setScrolledDown(false)
+      return
+    }
     const scroller = document.querySelector<HTMLElement>('[data-scroll-y]')
     setScrolledDown((scroller?.scrollTop ?? 0) > 12)
   }, [route])
@@ -41,6 +45,7 @@ export function TopBar() {
     const onScroll = (event: Event): void => {
       const target = event.target
       if (!(target instanceof HTMLElement) || !target.hasAttribute('data-scroll-y')) return
+      if (target.closest('.messenger')) return
       setScrolledDown(target.scrollTop > 12)
     }
     window.addEventListener('scroll', onScroll, { capture: true, passive: true })

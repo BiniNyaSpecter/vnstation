@@ -469,20 +469,26 @@ export function ProfileView({ userId }: { userId?: string | null }) {
                       onChange={(e) => void handleAvatarFile(e)}
                     />
                     <div className="social-upload-controls">
-                      {avatarUrl ? (
+                      {sanitizeSafeImageUrl(avatarUrl) ? (
                         <div className="social-upload-preview">
                           <img
-                            src={avatarUrl}
+                            key={avatarUrl}
+                            src={sanitizeSafeImageUrl(avatarUrl) ?? undefined}
                             alt="Avatar preview"
                             className="social-upload-thumb"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLElement).style.display = 'none'
-                            }}
+                            referrerPolicy="no-referrer"
                           />
                           <Button size="sm" onClick={() => avatarFileRef.current?.click()}>
                             Change file…
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setAvatarUrl('')}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setAvatarUrl('')
+                              if (avatarFileRef.current) avatarFileRef.current.value = ''
+                            }}
+                          >
                             Remove
                           </Button>
                         </div>
@@ -505,20 +511,26 @@ export function ProfileView({ userId }: { userId?: string | null }) {
                       onChange={(e) => void handleBannerFile(e)}
                     />
                     <div className="social-upload-controls">
-                      {backgroundUrl ? (
+                      {sanitizeSafeImageUrl(backgroundUrl) ? (
                         <div className="social-upload-preview">
                           <img
-                            src={backgroundUrl}
+                            key={backgroundUrl}
+                            src={sanitizeSafeImageUrl(backgroundUrl) ?? undefined}
                             alt="Banner preview"
                             className="social-upload-banner-thumb"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLElement).style.display = 'none'
-                            }}
+                            referrerPolicy="no-referrer"
                           />
                           <Button size="sm" onClick={() => bannerFileRef.current?.click()}>
                             Change file…
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setBackgroundUrl('')}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setBackgroundUrl('')
+                              if (bannerFileRef.current) bannerFileRef.current.value = ''
+                            }}
+                          >
                             Remove
                           </Button>
                         </div>

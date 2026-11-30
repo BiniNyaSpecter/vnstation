@@ -54,18 +54,27 @@ export class Database {
 
   /** Runs `fn` atomically. Nested calls use savepoints, so inner failures roll back cleanly. */
   transaction<T>(fn: () => T): T {
-    const name = `sp_${this.depth}`
-    this.exec(this.depth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${name}`)
-    this.depth++
+    const outerDepth = this.depth
+    const name = `sp_${outerDepth}`
+    this.exec(outerDepth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${name}`)
+    this.depth = outerDepth + 1
+    let committed = false
     try {
       const result = fn()
-      this.depth--
-      this.exec(this.depth === 0 ? 'COMMIT' : `RELEASE ${name}`)
+      this.exec(outerDepth === 0 ? 'COMMIT' : `RELEASE ${name}`)
+      committed = true
       return result
     } catch (error) {
-      this.depth--
-      this.exec(this.depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${name}; RELEASE ${name}`)
+      if (!committed) {
+        try {
+          this.exec(outerDepth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${name}; RELEASE ${name}`)
+        } catch {
+          // Preserve the original failure even if rollback fails
+        }
+      }
       throw error
+    } finally {
+      this.depth = outerDepth
     }
   }
 
@@ -77,6 +86,10 @@ export class Database {
   private statement(sql: string): StatementSync {
     let statement = this.statements.get(sql)
     if (!statement) {
+      if (this.statements.size >= 200) {
+        const oldestKey = this.statements.keys().next().value
+        if (oldestKey !== undefined) this.statements.delete(oldestKey)
+      }
       statement = this.db.prepare(sql)
       this.statements.set(sql, statement)
     }

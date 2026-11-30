@@ -11,18 +11,29 @@ import { services } from '@renderer/services'
 import { useAppStore } from '@renderer/state/appStore'
 
 const PAGE_SIZE = 40
+const MAX_CACHED_THREADS = 30
 const threadMessageCache = new Map<string, DirectMessage[]>()
 let cachedUserId: string | null = null
+
+function cacheThreadMessages(convoId: string, list: DirectMessage[]): void {
+  if (threadMessageCache.has(convoId)) {
+    threadMessageCache.delete(convoId)
+  } else if (threadMessageCache.size >= MAX_CACHED_THREADS) {
+    const oldestKey = threadMessageCache.keys().next().value
+    if (oldestKey !== undefined) threadMessageCache.delete(oldestKey)
+  }
+  threadMessageCache.set(convoId, list)
+}
 
 function mergeMessages(existing: DirectMessage[], incoming: DirectMessage[]): DirectMessage[] {
   if (existing.length === 0) return incoming
   if (incoming.length === 0) return existing
   const byKey = new Map<string, DirectMessage>()
   for (const m of existing) {
-    byKey.set(m.clientMessageId || m.id, m)
+    byKey.set(`${m.senderId}:${m.clientMessageId || m.id}`, m)
   }
   for (const m of incoming) {
-    byKey.set(m.clientMessageId || m.id, m)
+    byKey.set(`${m.senderId}:${m.clientMessageId || m.id}`, m)
   }
   return Array.from(byKey.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
@@ -109,9 +120,11 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
 
       try {
         const list = await services.social.listMessages(convoId, { limit: PAGE_SIZE })
-        threadMessageCache.set(convoId, list)
+        const existing = threadMessageCache.get(convoId) ?? []
+        const merged = mergeMessages(existing, list)
+        cacheThreadMessages(convoId, merged)
         if (selectedIdRef.current === convoId) {
-          setMessages(list)
+          setMessages(merged)
           setHasOlder(list.length >= PAGE_SIZE)
           setLoadingMessages(false)
         }
@@ -128,8 +141,10 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
     []
   )
 
+  const activeLastMessageId = activeConvo?.lastMessage?.id ?? null
+
   useEffect(() => {
-    if (!selectedId || !social.user) {
+    if (!selectedId || !currentUserId) {
       setMessages([])
       return
     }
@@ -142,46 +157,49 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
       setMessages([])
     }
     void loadMessages(selectedId, activeUnreadCount)
-  }, [selectedId, social.user, loadMessages, activeConvo?.lastMessage, activeUnreadCount])
+  }, [selectedId, currentUserId, loadMessages, activeLastMessageId, activeUnreadCount])
 
-  // Real-time incoming message subscription & cloud polling for the active thread
+  // Real-time incoming message subscription & visibility-aware cloud polling for the active thread
   useEffect(() => {
-    if (!selectedId || !social.user) return
+    if (!selectedId || !currentUserId) return
     const unsub = services.social.subscribe((event) => {
       if (event.type === 'message-received' && event.conversationId === selectedId) {
         setMessages((prev) => {
           const next = mergeMessages(prev, [event.message])
-          threadMessageCache.set(selectedId, next)
+          cacheThreadMessages(selectedId, next)
           return next
         })
         void services.social.markConversationRead(selectedId)
       }
     })
     const pollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
       void refreshSocial()
       void services.social
         .listMessages(selectedId, { limit: PAGE_SIZE })
         .then((list) => {
-          threadMessageCache.set(selectedId, list)
           if (selectedIdRef.current === selectedId) {
             setMessages((prev) => {
+              const merged = mergeMessages(prev, list)
+              cacheThreadMessages(selectedId, merged)
               const prevLastId = prev[prev.length - 1]?.id
-              const nextLastId = list[list.length - 1]?.id
-              return list.length !== prev.length || prevLastId !== nextLastId ? list : prev
+              const nextLastId = merged[merged.length - 1]?.id
+              return merged.length !== prev.length || prevLastId !== nextLastId ? merged : prev
             })
           }
         })
         .catch(() => undefined)
-    }, 8_000)
+    }, 10_000)
     return () => {
       unsub()
       window.clearInterval(pollTimer)
     }
-  }, [selectedId, social.user, refreshSocial])
+  }, [selectedId, currentUserId, refreshSocial])
 
+  const latestMessageId = messages[messages.length - 1]?.id ?? null
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages.length, selectedId])
+  }, [latestMessageId, selectedId])
 
   if (!social.user || !social.profile) {
     return (
@@ -291,6 +309,7 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
     if (!activeConvo) return
     try {
       await services.social.setConversationMuted(activeConvo.id, !activeConvo.muted)
+      await refreshSocial()
       showToast(
         activeConvo.muted ? 'Conversation notifications unmuted.' : 'Conversation notifications muted.',
         'info'

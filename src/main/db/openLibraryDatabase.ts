@@ -17,7 +17,10 @@ export function openLibraryDatabase(file: string, migrations: readonly Migration
 
   const db = new Database(file)
   try {
-    if (!inMemory) db.exec('PRAGMA journal_mode = WAL')
+    if (!inMemory) {
+      db.exec('PRAGMA journal_mode = WAL')
+      db.exec('PRAGMA busy_timeout = 5000')
+    }
 
     const from = currentVersion(db)
     if (hadData && from > 0 && from < migrations.length) {

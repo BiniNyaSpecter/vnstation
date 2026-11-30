@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AVATAR_PRESETS, sanitizeSafeImageUrl, type AvatarPresetId, type PresenceState } from '@shared/social'
 import { cx } from '@renderer/lib/cx'
 
@@ -25,6 +25,9 @@ export function Avatar({
 }: AvatarProps) {
   const safeUrl = sanitizeSafeImageUrl(avatarUrl)
   const [imgError, setImgError] = useState(false)
+  useEffect(() => {
+    setImgError(false)
+  }, [safeUrl])
   const presetDef = AVATAR_PRESETS[preset ?? 'aoko'] ?? AVATAR_PRESETS.aoko
   const label = (displayName || username || 'VN').trim()
   const initials =

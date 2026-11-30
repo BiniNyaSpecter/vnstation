@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { playSound } from '@renderer/lib/sound'
 import { IconButton } from './Button'
+import { ToastHost } from './Toast'
 
 /**
  * Modal built on the native <dialog>: focus trapping, Escape handling and
@@ -47,16 +48,19 @@ export function Dialog({
       }}
     >
       {open && (
-        <div className="dialog__panel">
-          <header className="dialog__head">
-            <div>
-              <h2 id={titleId} className="dialog__title">{title}</h2>
-              {description && <p className="dialog__description">{description}</p>}
-            </div>
-            <IconButton icon="close" label="Close" nav={false} onClick={onClose} />
-          </header>
-          {children}
-        </div>
+        <>
+          <div className="dialog__panel">
+            <header className="dialog__head">
+              <div>
+                <h2 id={titleId} className="dialog__title">{title}</h2>
+                {description && <p className="dialog__description">{description}</p>}
+              </div>
+              <IconButton icon="close" label="Close" nav={false} onClick={onClose} />
+            </header>
+            {children}
+          </div>
+          <ToastHost insideDialog />
+        </>
       )}
     </dialog>
   )

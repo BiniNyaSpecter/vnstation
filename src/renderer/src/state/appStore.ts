@@ -310,13 +310,14 @@ export const appStore = createStore<AppStore>((set, get) => {
       const run = async (): Promise<void> => {
         do {
           refreshSocialPending = false
+          let timeoutId: ReturnType<typeof setTimeout> | undefined
           try {
             const prevUserId = get().social?.user?.id ?? null
             const next = await Promise.race([
               services.social.getState(),
-              new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('Social state timeout')), 6_000)
-              )
+              new Promise<never>((_, reject) => {
+                timeoutId = setTimeout(() => reject(new Error('Social state timeout')), 6_000)
+              })
             ])
             const nextUserId = next.user?.id ?? null
             if (prevUserId !== nextUserId) {
@@ -327,6 +328,8 @@ export const appStore = createStore<AppStore>((set, get) => {
             }
           } catch {
             // Keep existing state if social service is temporarily unreachable
+          } finally {
+            if (timeoutId !== undefined) clearTimeout(timeoutId)
           }
         } while (refreshSocialPending)
       }

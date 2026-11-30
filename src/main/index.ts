@@ -21,7 +21,6 @@ import { VndbProvider } from './metadata/vndb'
 import { createTrustedUrlGuard, hardenWebContents } from './security'
 import { startLocalRecoveryServer } from './social/recoveryServer'
 import { SocialService } from './social/socialService'
-import { detectLocalSteamPath } from './steam/localSteam'
 import { SteamService } from './steam/steamService'
 import { fallbackCipher, type SecretCipher, SteamWebApiClient } from './steam/steamWebApi'
 
@@ -59,8 +58,8 @@ function createMainWindow(): BrowserWindow {
       // Interface sounds are played in response to keys and clicks, but the first key press
       // should never be silent because of the browser autoplay rule.
       autoplayPolicy: 'no-user-gesture-required',
-      // Keep compositor textures warm when switching windows (Alt+Tab) so artwork never flashes.
-      backgroundThrottling: false
+      // Throttle background renderer timers/animations when minimized behind a game.
+      backgroundThrottling: true
     }
   })
 
@@ -142,7 +141,19 @@ async function start(): Promise<void> {
   const social = new SocialService({
     db: database,
     cipher,
-    fetcher
+    fetcher,
+    allowCwdEnv: !app.isPackaged,
+    onRecoveryRequested: () => {
+      if (recoveryServer && recoveryServer.listening) return
+      recoveryServer = startLocalRecoveryServer(social, () => {
+        const [win] = BrowserWindow.getAllWindows()
+        if (win && !win.isDestroyed()) {
+          if (win.isMinimized()) win.restore()
+          win.show()
+          win.focus()
+        }
+      })
+    }
   })
 
   social.subscribe((event) => {
@@ -153,31 +164,10 @@ async function start(): Promise<void> {
     }
   })
 
-  recoveryServer = startLocalRecoveryServer(social, () => {
-    const [win] = BrowserWindow.getAllWindows()
-    if (win && !win.isDestroyed()) {
-      if (win.isMinimized()) win.restore()
-      win.show()
-      win.focus()
-    }
-  })
-
   launcher = new ProcessGameLauncher({
     store,
     probeFolder: probeWindowsFolderActivity,
     launchSteamUri: async (steamUri) => {
-      const status = await steam.getStatus().catch(() => null)
-      const hasSteamInstall = Boolean(status?.localSteamPath || status?.detectedSteamPath || detectLocalSteamPath())
-      if (!hasSteamInstall && process.platform === 'win32') {
-        // Still attempt shell.openExternal in case Steam is registered in a custom drive,
-        // and return false if Windows rejects the protocol.
-        try {
-          await shell.openExternal(steamUri)
-          return true
-        } catch {
-          return false
-        }
-      }
       try {
         await shell.openExternal(steamUri)
         return true
@@ -213,7 +203,7 @@ async function start(): Promise<void> {
   })
   launcher.subscribe((event) => {
     if (event.type === 'started') {
-      const entry = store.snapshot().entries.find((e) => e.id === event.game.gameId)
+      const entry = store.findEntry(event.game.gameId)
       const title = entry?.user.title ?? entry?.provider.title ?? null
       social.setCurrentlyPlayingTitle(title)
     } else if (event.type === 'stopped') {
@@ -265,6 +255,11 @@ if (!app.requestSingleInstanceLock()) {
     recoveryServer = null
     launcher?.closeAllRunning()
     launcher = null
+    try {
+      database?.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    } catch {
+      // Best-effort WAL checkpoint before closing
+    }
     database?.close()
     database = null
   })

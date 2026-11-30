@@ -202,6 +202,77 @@ export class SupabaseRestClient {
     }
   }
 
+  async verifyRecoveryOtp(email: string, token: string): Promise<SupabaseAuthSession> {
+    const res = await this.fetchWithTimeout(`${this.baseUrl}/auth/v1/verify`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        type: 'recovery',
+        email,
+        token: token.trim()
+      })
+    })
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    if (!res.ok) {
+      const msg =
+        (data.msg as string) ||
+        (data.error_description as string) ||
+        (data.message as string) ||
+        'Recovery code is invalid or expired.'
+      throw new Error(msg)
+    }
+    const session = this.parseSession(data)
+    if (!session) throw new Error('Recovery verification did not return a valid session.')
+    return session
+  }
+
+  async uploadProfileMedia(
+    userId: string,
+    kind: 'avatar' | 'banner',
+    dataUrl: string,
+    accessToken: string
+  ): Promise<string> {
+    const match = /^data:(image\/(?:webp|png|jpeg|jpg));base64,([A-Za-z0-9+/=]+)$/i.exec(
+      dataUrl.trim()
+    )
+    if (!match) {
+      throw new Error('Only PNG, JPEG, and WebP images can be uploaded.')
+    }
+    const rawMime = match[1].toLowerCase()
+    const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime
+    const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'
+    const bytes = Buffer.from(match[2], 'base64')
+    if (bytes.byteLength === 0 || bytes.byteLength > 1_048_576) {
+      throw new Error('Image exceeds the 1 MB upload limit.')
+    }
+
+    const objectPath = `${encodeURIComponent(userId)}/${kind}.${ext}`
+    const res = await this.fetchWithTimeout(
+      `${this.baseUrl}/storage/v1/object/profile-media/${objectPath}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: this.anonKey,
+          Authorization: `Bearer ${accessToken.trim()}`,
+          'Content-Type': mime,
+          'x-upsert': 'true',
+          'cache-control': '31536000'
+        },
+        body: new Blob([bytes], { type: mime }) as unknown as string
+      },
+      10_000
+    )
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      throw new Error(
+        (errData.message as string) ||
+          (errData.error as string) ||
+          `Could not upload ${kind} image (${res.status}).`
+      )
+    }
+    return `${this.baseUrl}/storage/v1/object/public/profile-media/${objectPath}?v=${Date.now()}`
+  }
+
   async updateUserPassword(accessToken: string, newPassword: string): Promise<void> {
     const res = await this.fetchWithTimeout(`${this.baseUrl}/auth/v1/user`, {
       method: 'PUT',
@@ -232,22 +303,12 @@ export class SupabaseRestClient {
     init?: { method?: string; body?: unknown; prefer?: string }
   ): Promise<T> {
     const token = accessToken && accessToken.trim() ? accessToken.trim() : this.anonKey
-    let res = await this.fetchWithTimeout(`${this.baseUrl}/rest/v1/${tableAndQuery}`, {
+    const res = await this.fetchWithTimeout(`${this.baseUrl}/rest/v1/${tableAndQuery}`, {
       method: 'GET',
       ...(init?.method ? { method: init.method } : {}),
       headers: this.headers(token, init?.prefer ? { Prefer: init.prefer } : undefined),
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined
     })
-
-    // If a user accessToken expired or was rejected with 401, retry transparently with anonKey
-    if (res.status === 401 && token !== this.anonKey) {
-      res = await this.fetchWithTimeout(`${this.baseUrl}/rest/v1/${tableAndQuery}`, {
-        method: 'GET',
-        ...(init?.method ? { method: init.method } : {}),
-        headers: this.headers(this.anonKey, init?.prefer ? { Prefer: init.prefer } : undefined),
-        body: init?.body !== undefined ? JSON.stringify(init.body) : undefined
-      })
-    }
 
     if (res.status === 204) return undefined as T
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
@@ -256,7 +317,9 @@ export class SupabaseRestClient {
         (data.message as string) ||
         (data.details as string) ||
         `Database request failed (${res.status}).`
-      throw new Error(msg)
+      const err = new Error(msg) as Error & { status?: number }
+      err.status = res.status
+      throw err
     }
     return data as T
   }

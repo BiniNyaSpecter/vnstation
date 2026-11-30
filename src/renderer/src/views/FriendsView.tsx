@@ -27,6 +27,7 @@ export function FriendsView() {
     if (!social.user) return
     void refreshSocial()
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
       void refreshSocial()
     }, 12_000)
     return () => window.clearInterval(timer)

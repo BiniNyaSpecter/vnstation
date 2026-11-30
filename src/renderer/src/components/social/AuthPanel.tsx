@@ -205,17 +205,28 @@ export function AuthPanel({ subtitle }: { subtitle?: string }) {
               </label>
 
               <label className="field">
-                <span className="field__label">Username or Friend Code (optional)</span>
+                <span className="field__label">
+                  {social.mode === 'supabase'
+                    ? 'Email recovery code or recovery link'
+                    : 'Username or Friend Code'}
+                </span>
                 <input
                   type="text"
                   className="input"
-                  placeholder="kotori_reader or VNS-XXXX-XXXX"
+                  required
+                  placeholder={
+                    social.mode === 'supabase'
+                      ? '6-digit code from email (or recovery link)'
+                      : 'kotori_reader or VNS-XXXX-XXXX'
+                  }
                   value={verification}
                   data-nav=""
                   onChange={(e) => setVerification(e.target.value)}
                 />
                 <span className="field__hint">
-                  Verifies your profile directly in VNStation (no browser redirect required)
+                  {social.mode === 'supabase'
+                    ? 'Click "Send Recovery Email" first, then paste the recovery code or link from your inbox.'
+                    : 'Verifies your local sandbox profile before updating the password.'}
                 </span>
               </label>
             </div>

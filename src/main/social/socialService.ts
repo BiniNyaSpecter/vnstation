@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -328,6 +328,10 @@ export interface SocialServiceOptions {
   fetcher?: Fetcher
   seedDemoCompanions?: boolean
   now?: () => number
+  /** Allow reading `.env` from `process.cwd()`. Should be `false` in packaged builds. */
+  allowCwdEnv?: boolean
+  /** Optional hook invoked lazily when a user requests a password recovery email. */
+  onRecoveryRequested?: () => void
 }
 
 let cachedLocalEnv: Record<string, string> | null = null
@@ -370,13 +374,18 @@ export class SocialService implements SocialApi {
   private readonly cipher: SecretCipher
   private readonly fetcher: Fetcher
   private readonly now: () => number
+  private readonly allowCwdEnv: boolean
+  private readonly onRecoveryRequested?: () => void
   private readonly listeners = new Set<(event: SocialEvent) => void>()
   private readonly lookupLimiter: RateLimiter
   private readonly requestLimiter: RateLimiter
   private readonly messageLimiter: RateLimiter
   private activeSession: StoredSession | null = null
   private cloudSyncInFlight: Promise<void> | null = null
+  private refreshInFlight: Promise<string | null> | null = null
   private lastSyncedOwnProfileSignature: string | null = null
+  private lastProfilesSyncedAt: string | null = null
+  private lastCloudConnectionOk = true
   private readonly syncedCloudConversations = new Set<string>()
   private readonly lastConvSyncAt = new Map<string, number>()
   private readonly convSyncInFlight = new Map<string, Promise<void>>()
@@ -388,6 +397,8 @@ export class SocialService implements SocialApi {
     this.cipher = options.cipher
     this.fetcher = options.fetcher ?? ((url, init) => fetch(url, init))
     this.now = options.now ?? (() => Date.now())
+    this.allowCwdEnv = options.allowCwdEnv ?? false
+    this.onRecoveryRequested = options.onRecoveryRequested
     this.lookupLimiter = new RateLimiter(15, 60_000, this.now)
     this.requestLimiter = new RateLimiter(10, 60_000, this.now)
     this.messageLimiter = new RateLimiter(30, 60_000, this.now)
@@ -446,7 +457,7 @@ export class SocialService implements SocialApi {
       if (stored) return stored
       return { url: '', anonKey: '', enabled: false }
     }
-    const fileEnv = loadLocalEnvFile()
+    const fileEnv = this.allowCwdEnv ? loadLocalEnvFile() : {}
     const envUrl =
       process.env['VNSTATION_SUPABASE_URL'] ??
       process.env['VITE_SUPABASE_URL'] ??
@@ -736,40 +747,69 @@ export class SocialService implements SocialApi {
   }
 
   /**
-   * Returns a configured SupabaseRestClient and a valid bearer token (automatically
-   * refreshing expired accessTokens when a refreshToken is available, or falling back
-   * to the public anonKey so pre-token desktop sessions continue to sync).
+   * Returns a configured SupabaseRestClient and a valid authenticated user JWT.
+   * Deduplicates concurrent token refreshes via `refreshInFlight` so single-use
+   * refresh token rotation never revokes an active session. Never falls back to `anonKey`.
    */
   private async getCloudClientAndToken(): Promise<{ client: SupabaseRestClient; token: string } | null> {
     const backendCfg = this.getBackendConfig()
     if (!backendCfg.enabled || !backendCfg.url || !backendCfg.anonKey) {
       return null
     }
+    const session = this.activeSession
+    if (!session?.accessToken) {
+      return null
+    }
     const client = new SupabaseRestClient(backendCfg.url, backendCfg.anonKey, this.fetcher)
-    let token = this.activeSession?.accessToken
+    let token: string | null = session.accessToken
 
-    if (token && isJwtExpired(token)) {
-      if (this.activeSession?.refreshToken) {
-        try {
-          const refreshed = await client.refreshSession(this.activeSession.refreshToken)
-          token = refreshed.accessToken
-          this.saveActiveSession({
-            ...this.activeSession,
-            accessToken: refreshed.accessToken,
-            refreshToken: refreshed.refreshToken,
-            emailVerified: Boolean(refreshed.user.emailConfirmedAt) || this.activeSession.emailVerified
-          })
-        } catch {
-          token = undefined
-        }
-      } else {
-        token = undefined
+    if (isJwtExpired(token)) {
+      if (!session.refreshToken) {
+        this.lastCloudConnectionOk = false
+        return null
       }
+      if (!this.refreshInFlight) {
+        const refreshToken = session.refreshToken
+        this.refreshInFlight = (async () => {
+          try {
+            const refreshed = await client.refreshSession(refreshToken)
+            const latest = this.activeSession
+            if (latest && latest.userId === session.userId) {
+              this.saveActiveSession({
+                ...latest,
+                accessToken: refreshed.accessToken,
+                refreshToken: refreshed.refreshToken,
+                emailVerified: Boolean(refreshed.user.emailConfirmedAt) || latest.emailVerified
+              })
+            }
+            this.lastCloudConnectionOk = true
+            return refreshed.accessToken
+          } catch (err) {
+            this.lastCloudConnectionOk = false
+            const msg = err instanceof Error ? err.message.toLowerCase() : ''
+            if (msg.includes('expired') || msg.includes('invalid') || msg.includes('sign in')) {
+              const latest = this.activeSession
+              if (latest && latest.userId === session.userId) {
+                this.saveActiveSession({
+                  ...latest,
+                  accessToken: undefined,
+                  refreshToken: undefined
+                })
+              }
+            }
+            return null
+          } finally {
+            this.refreshInFlight = null
+          }
+        })()
+      }
+      token = await this.refreshInFlight
+      if (!token) return null
     }
 
     return {
       client,
-      token: token || backendCfg.anonKey
+      token
     }
   }
 
@@ -859,21 +899,90 @@ export class SocialService implements SocialApi {
     })
   }
 
+  private computeProfileSyncDigest(local: UserProfile): string {
+    return createHash('sha256')
+      .update(
+        JSON.stringify({
+          userId: local.userId,
+          username: local.username,
+          displayName: local.displayName,
+          friendCode: local.friendCode,
+          bio: local.bio,
+          avatarPreset: local.avatarPreset,
+          avatarUrl: local.avatarUrl,
+          presence: local.presence,
+          currentlyPlaying: local.currentlyPlaying,
+          customization: local.customization,
+          privacy: local.privacy
+        })
+      )
+      .digest('hex')
+  }
+
   /**
    * Ensures the signed-in user's local profile and Friend Code (`VNS-XXXX-XXXX`) are
-   * durably synced to Supabase `public.profiles` so other users can always discover them.
+   * durably synced to Supabase `public.profiles`. Automatically offloads base64 avatar
+   * and banner uploads to Supabase Storage (`profile-media`) and skips redundant RPCs
+   * via a SHA-256 content digest.
    */
   private async syncOwnProfileToCloud(userId: string, force = false): Promise<void> {
     if (!isUuid(userId)) return
-    const local = this.loadProfileById(userId)
+    let local = this.loadProfileById(userId)
     if (!local) return
-    const signature = `${local.userId}:${local.updatedAt}:${local.presence}:${local.currentlyPlaying ?? ''}:${local.friendCode}`
-    if (!force && this.lastSyncedOwnProfileSignature === signature) return
+    const initialDigest = this.computeProfileSyncDigest(local)
+    if (!force && this.lastSyncedOwnProfileSignature === initialDigest) return
 
     const cloud = await this.getCloudClientAndToken()
     if (!cloud) return
 
     const { client, token } = cloud
+
+    // Offload raw base64 data URLs to Supabase Storage so Postgres never bloats with MB blobs
+    let nextAvatarUrl = local.avatarUrl
+    let nextCustomization = local.customization
+    let mediaUpdated = false
+
+    if (nextAvatarUrl && nextAvatarUrl.startsWith('data:image/')) {
+      try {
+        nextAvatarUrl = await client.uploadProfileMedia(userId, 'avatar', nextAvatarUrl, token)
+        mediaUpdated = true
+      } catch {
+        // Keep existing URL if Storage is unavailable in tests/offline
+      }
+    }
+
+    if (nextCustomization.backgroundUrl && nextCustomization.backgroundUrl.startsWith('data:image/')) {
+      try {
+        const uploadedBanner = await client.uploadProfileMedia(
+          userId,
+          'banner',
+          nextCustomization.backgroundUrl,
+          token
+        )
+        nextCustomization = { ...nextCustomization, backgroundUrl: uploadedBanner }
+        mediaUpdated = true
+      } catch {
+        // Keep existing URL if Storage is unavailable in tests/offline
+      }
+    }
+
+    if (mediaUpdated) {
+      this.db.run(
+        'UPDATE social_profiles SET avatar_url = ?, customization_json = ? WHERE user_id = ?',
+        nextAvatarUrl,
+        JSON.stringify(nextCustomization),
+        userId
+      )
+      local = this.loadProfileById(userId) ?? {
+        ...local,
+        avatarUrl: nextAvatarUrl,
+        customization: nextCustomization
+      }
+    }
+
+    const digest = this.computeProfileSyncDigest(local)
+    if (!force && this.lastSyncedOwnProfileSignature === digest) return
+
     try {
       const synced = await client.rpc<Record<string, unknown>>(
         'sync_client_profile',
@@ -896,8 +1005,9 @@ export class SocialService implements SocialApi {
         this.upsertRemoteProfileRowToLocal(synced)
         const updatedLocal = this.loadProfileById(userId)
         this.lastSyncedOwnProfileSignature = updatedLocal
-          ? `${updatedLocal.userId}:${updatedLocal.updatedAt}:${updatedLocal.presence}:${updatedLocal.currentlyPlaying ?? ''}:${updatedLocal.friendCode}`
-          : signature
+          ? this.computeProfileSyncDigest(updatedLocal)
+          : digest
+        this.lastCloudConnectionOk = true
         return
       }
     } catch {
@@ -923,9 +1033,10 @@ export class SocialService implements SocialApi {
           updated_at: local.updatedAt
         }
       })
-      this.lastSyncedOwnProfileSignature = signature
+      this.lastSyncedOwnProfileSignature = digest
+      this.lastCloudConnectionOk = true
     } catch {
-      // Offline or mock fallback
+      this.lastCloudConnectionOk = false
     }
   }
 
@@ -966,41 +1077,131 @@ export class SocialService implements SocialApi {
       let remoteProfiles: Array<Record<string, unknown>> | null = null
       let remoteMessages: Array<Record<string, unknown>> | null = null
 
-      // Fast path: single-roundtrip PostgreSQL snapshot RPC
-      const snapshot = await client
+      // Compute incremental message watermark (2s safety overlap to avoid boundary misses)
+      const latestMsgRow = this.db.get<{ max_created: string | null }>(
+        `SELECT MAX(m.created_at) AS max_created
+         FROM social_messages m
+         JOIN social_conversations c ON c.id = m.conversation_id
+         WHERE (c.pair_low = ? OR c.pair_high = ?)
+           AND length(c.pair_low) = 36 AND length(c.pair_high) = 36`,
+        userId,
+        userId
+      )
+      let messagesSince: string | null = null
+      if (latestMsgRow?.max_created && this.lastProfilesSyncedAt) {
+        const parsedTs = Date.parse(latestMsgRow.max_created)
+        if (!Number.isNaN(parsedTs)) {
+          messagesSince = new Date(Math.max(0, parsedTs - 2_000)).toISOString()
+        }
+      }
+
+      // Fast path: incremental single-roundtrip PostgreSQL snapshot RPC v2 (falls back to v1 in mocks)
+      let snapshot = await client
         .rpc<Record<string, unknown>>(
-          'pull_social_snapshot',
+          'pull_social_snapshot_v2',
           {
             p_user_id: userId,
-            p_messages_since: null,
-            p_per_conversation_limit: 60
+            p_messages_since: messagesSince,
+            p_per_conversation_limit: 60,
+            p_profiles_since: this.lastProfilesSyncedAt
           },
           token
         )
         .catch(() => null)
 
-      const hasSnapshot =
+      if (
+        !(
+          snapshot !== null &&
+          typeof snapshot === 'object' &&
+          !Array.isArray(snapshot) &&
+          snapshot.ok === true
+        )
+      ) {
+        snapshot = await client
+          .rpc<Record<string, unknown>>(
+            'pull_social_snapshot',
+            {
+              p_user_id: userId,
+              p_messages_since: messagesSince,
+              p_per_conversation_limit: 60
+            },
+            token
+          )
+          .catch(() => null)
+      }
+
+      const validSnapshot =
         snapshot !== null &&
         typeof snapshot === 'object' &&
         !Array.isArray(snapshot) &&
         snapshot.ok === true
+          ? snapshot
+          : null
 
-      if (hasSnapshot) {
-        remoteBlocks = Array.isArray(snapshot.blocks)
-          ? (snapshot.blocks as Array<Record<string, unknown>>)
+      const snapshotServerTime =
+        validSnapshot && typeof validSnapshot.server_time === 'string'
+          ? validSnapshot.server_time
+          : null
+
+      if (validSnapshot) {
+        remoteBlocks = Array.isArray(validSnapshot.blocks)
+          ? (validSnapshot.blocks as Array<Record<string, unknown>>)
           : []
-        remoteFriendships = Array.isArray(snapshot.friendships)
-          ? (snapshot.friendships as Array<Record<string, unknown>>)
+        remoteFriendships = Array.isArray(validSnapshot.friendships)
+          ? (validSnapshot.friendships as Array<Record<string, unknown>>)
           : []
-        remoteConversations = Array.isArray(snapshot.conversations)
-          ? (snapshot.conversations as Array<Record<string, unknown>>)
+        remoteConversations = Array.isArray(validSnapshot.conversations)
+          ? (validSnapshot.conversations as Array<Record<string, unknown>>)
           : []
-        remoteProfiles = Array.isArray(snapshot.profiles)
-          ? (snapshot.profiles as Array<Record<string, unknown>>)
+        remoteProfiles = Array.isArray(validSnapshot.profiles)
+          ? (validSnapshot.profiles as Array<Record<string, unknown>>)
           : []
-        remoteMessages = Array.isArray(snapshot.messages)
-          ? (snapshot.messages as Array<Record<string, unknown>>)
+        remoteMessages = Array.isArray(validSnapshot.messages)
+          ? (validSnapshot.messages as Array<Record<string, unknown>>)
           : []
+
+        // If any newly added peer is not yet cached locally (e.g. due to incremental p_profiles_since),
+        // fetch only the missing peer profiles once.
+        const missingPeerIds = new Set<string>()
+        const collectMissing = (id: string) => {
+          if (isUuid(id) && id !== userId && !this.loadProfileById(id)) {
+            missingPeerIds.add(id)
+          }
+        }
+        for (const p of remoteProfiles) {
+          const uid = String(p.user_id || '')
+          if (uid) missingPeerIds.delete(uid)
+        }
+        const inPayload = new Set(remoteProfiles.map((p) => String(p.user_id || '')))
+        for (const b of remoteBlocks) {
+          const a = String(b.blocker_id || '')
+          const c = String(b.blocked_id || '')
+          if (!inPayload.has(a)) collectMissing(a)
+          if (!inPayload.has(c)) collectMissing(c)
+        }
+        for (const f of remoteFriendships) {
+          const a = String(f.requester_id || '')
+          const c = String(f.recipient_id || '')
+          if (!inPayload.has(a)) collectMissing(a)
+          if (!inPayload.has(c)) collectMissing(c)
+        }
+        for (const conv of remoteConversations) {
+          const a = String(conv.pair_low || '')
+          const c = String(conv.pair_high || '')
+          if (!inPayload.has(a)) collectMissing(a)
+          if (!inPayload.has(c)) collectMissing(c)
+        }
+        if (missingPeerIds.size > 0) {
+          const fetchedMissing = await client
+            .rest<Array<Record<string, unknown>>>(
+              `profiles?user_id=in.(${Array.from(missingPeerIds).join(',')})&select=*`,
+              token
+            )
+            .catch(() => null)
+          if (Array.isArray(fetchedMissing) && fetchedMissing.length > 0) {
+            remoteProfiles = [...remoteProfiles, ...fetchedMissing]
+          }
+        }
       } else {
         // Fallback path: fetch blocks, friendships, and conversations in parallel
         const [blocksRes, friendshipsRes, conversationsRes] = await Promise.all([
@@ -1066,7 +1267,7 @@ export class SocialService implements SocialApi {
             const remoteId = String(rc.id || '')
             const low = String(rc.pair_low || '')
             const high = String(rc.pair_high || '')
-            if (remoteId) convIdsForFallback.push(remoteId)
+            if (isUuid(remoteId)) convIdsForFallback.push(remoteId)
             if (isUuid(low) && low !== userId) peerIds.add(low)
             if (isUuid(high) && high !== userId) peerIds.add(high)
           }
@@ -1106,13 +1307,15 @@ export class SocialService implements SocialApi {
           }
         }
 
-        // 2. Reconcile blocks locally
+        // 2. Reconcile blocks locally (including pruning cloud unblocks)
         if (Array.isArray(remoteBlocks)) {
+          const remoteBlockKeys = new Set<string>()
           for (const b of remoteBlocks) {
             const blockerId = String(b.blocker_id || '')
             const blockedId = String(b.blocked_id || '')
             const createdAt = String(b.created_at || new Date(syncTimestamp).toISOString())
             if (this.loadProfileById(blockerId) && this.loadProfileById(blockedId)) {
+              remoteBlockKeys.add(`${blockerId}:${blockedId}`)
               this.db.run(
                 'INSERT OR IGNORE INTO social_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)',
                 blockerId,
@@ -1121,16 +1324,36 @@ export class SocialService implements SocialApi {
               )
             }
           }
+          const localBlocks = this.db.all<{ blocker_id: string; blocked_id: string }>(
+            'SELECT blocker_id, blocked_id FROM social_blocks WHERE blocker_id = ? OR blocked_id = ?',
+            userId,
+            userId
+          )
+          for (const lb of localBlocks) {
+            if (
+              isUuid(lb.blocker_id) &&
+              isUuid(lb.blocked_id) &&
+              !remoteBlockKeys.has(`${lb.blocker_id}:${lb.blocked_id}`)
+            ) {
+              this.db.run(
+                'DELETE FROM social_blocks WHERE blocker_id = ? AND blocked_id = ?',
+                lb.blocker_id,
+                lb.blocked_id
+              )
+            }
+          }
         }
 
-        // 3. Reconcile friendships locally
+        // 3. Reconcile friendships locally (including pruning unfriends / declines / cancels)
         if (Array.isArray(remoteFriendships)) {
+          const remotePairKeys = new Set<string>()
           for (const rf of remoteFriendships) {
             const id = String(rf.id || randomUUID())
             const reqId = String(rf.requester_id || '')
             const recId = String(rf.recipient_id || '')
             if (!this.loadProfileById(reqId) || !this.loadProfileById(recId)) continue
             const [low, high] = canonicalPair(reqId, recId)
+            remotePairKeys.add(`${low}:${high}`)
             const status = rf.status === 'accepted' ? 'accepted' : 'pending'
             const createdAt = String(rf.created_at || new Date(syncTimestamp).toISOString())
             const updatedAt = String(rf.updated_at || createdAt)
@@ -1161,6 +1384,24 @@ export class SocialService implements SocialApi {
               updatedAt,
               acceptedAt
             )
+          }
+          const localFriendRows = this.db.all<{ pair_low: string; pair_high: string }>(
+            'SELECT pair_low, pair_high FROM social_friendships WHERE requester_id = ? OR recipient_id = ?',
+            userId,
+            userId
+          )
+          for (const lf of localFriendRows) {
+            if (
+              isUuid(lf.pair_low) &&
+              isUuid(lf.pair_high) &&
+              !remotePairKeys.has(`${lf.pair_low}:${lf.pair_high}`)
+            ) {
+              this.db.run(
+                'DELETE FROM social_friendships WHERE pair_low = ? AND pair_high = ?',
+                lf.pair_low,
+                lf.pair_high
+              )
+            }
           }
         }
 
@@ -1270,6 +1511,10 @@ export class SocialService implements SocialApi {
       })
 
       this.lastCloudGraphSyncAt = this.now()
+      this.lastCloudConnectionOk = true
+      if (snapshotServerTime) {
+        this.lastProfilesSyncedAt = snapshotServerTime
+      }
 
       for (const item of newlyReceivedMessages.reverse()) {
         this.emit({
@@ -1279,6 +1524,7 @@ export class SocialService implements SocialApi {
         })
       }
     } catch {
+      this.lastCloudConnectionOk = false
       // Ignore network errors and rely on local SQLite state
     }
   }
@@ -1334,11 +1580,32 @@ export class SocialService implements SocialApi {
 
       if (canonicalId !== localConvId) {
         this.db.transaction(() => {
+          const existingLocal = this.db.get<{ created_at: string; updated_at: string }>(
+            'SELECT created_at, updated_at FROM social_conversations WHERE id = ?',
+            localConvId
+          )
+          const createdAt = existingLocal?.created_at ?? nowIso
+          const updatedAt = existingLocal?.updated_at ?? nowIso
           this.db.run(
-            'UPDATE social_conversations SET id = ? WHERE id = ?',
+            `INSERT OR IGNORE INTO social_conversations (id, type, pair_low, pair_high, created_at, updated_at)
+             VALUES (?, 'direct', ?, ?, ?, ?)`,
+            canonicalId,
+            pairLow,
+            pairHigh,
+            createdAt,
+            updatedAt
+          )
+          this.db.run(
+            'UPDATE OR IGNORE social_participants SET conversation_id = ? WHERE conversation_id = ?',
             canonicalId,
             localConvId
           )
+          this.db.run(
+            'UPDATE OR IGNORE social_messages SET conversation_id = ? WHERE conversation_id = ?',
+            canonicalId,
+            localConvId
+          )
+          this.db.run('DELETE FROM social_conversations WHERE id = ?', localConvId)
         })
       }
 
@@ -1432,7 +1699,8 @@ export class SocialService implements SocialApi {
     return {
       mode: backendInfo.mode,
       backendInfo,
-      connectionState: 'connected',
+      connectionState:
+        backendInfo.mode === 'supabase' && !this.lastCloudConnectionOk ? 'offline' : 'connected',
       user: {
         id: this.activeSession.userId,
         email: this.activeSession.email,
@@ -1577,9 +1845,13 @@ export class SocialService implements SocialApi {
         )
         if (remoteProfiles && remoteProfiles.length > 0) {
           const p = remoteProfiles[0]
-          // If the user already customized their profile locally before cloud sync, preserve
-          // their local Friend Code and username while syncing to cloud.
-          if (!existingLocal) {
+          const remoteUpdatedMs = Date.parse(String(p.updated_at || ''))
+          const localUpdatedMs = existingLocal ? Date.parse(existingLocal.updatedAt) : Number.NaN
+          const remoteIsNewer =
+            !existingLocal ||
+            (!Number.isNaN(remoteUpdatedMs) &&
+              (Number.isNaN(localUpdatedMs) || remoteUpdatedMs >= localUpdatedMs))
+          if (remoteIsNewer) {
             this.upsertRemoteProfileRowToLocal(p)
           }
         }
@@ -1632,6 +1904,11 @@ export class SocialService implements SocialApi {
       await client.signOut(current.accessToken)
     }
     this.saveActiveSession(null)
+    this.lastSyncedOwnProfileSignature = null
+    this.lastProfilesSyncedAt = null
+    this.lastCloudGraphSyncAt = 0
+    this.syncedCloudConversations.clear()
+    this.lastConvSyncAt.clear()
     this.emit({ type: 'state-changed' })
     return this.getState()
   }
@@ -1643,11 +1920,12 @@ export class SocialService implements SocialApi {
     }
     const backendCfg = this.getBackendConfig()
     if (backendCfg.enabled && backendCfg.url && backendCfg.anonKey) {
+      this.onRecoveryRequested?.()
       const client = new SupabaseRestClient(backendCfg.url, backendCfg.anonKey, this.fetcher)
       await client.recoverPassword(cleanEmail, 'http://localhost:3000/')
     }
     return {
-      message: `If an account exists for ${cleanEmail}, password reset instructions have been sent.`
+      message: `If an account exists for ${cleanEmail}, a recovery email with a reset link and code has been sent.`
     }
   }
 
@@ -1677,36 +1955,19 @@ export class SocialService implements SocialApi {
 
     if (backendCfg.enabled && backendCfg.url && backendCfg.anonKey) {
       const client = new SupabaseRestClient(backendCfg.url, backendCfg.anonKey, this.fetcher)
-      let resetSucceeded = false
-      let lastError: Error | null = null
 
-      if (extractedToken) {
-        try {
-          await client.updateUserPassword(extractedToken, newPassword)
-          resetSucceeded = true
-        } catch (err) {
-          lastError = err instanceof Error ? err : new Error('Recovery token expired or invalid.')
+      let verifiedAccessToken = extractedToken
+      if (!verifiedAccessToken) {
+        if (!cleanVerification) {
+          throw new Error(
+            'Please click "Send Recovery Email" and enter the recovery code or link from your email.'
+          )
         }
+        const verifiedSession = await client.verifyRecoveryOtp(cleanEmail, cleanVerification)
+        verifiedAccessToken = verifiedSession.accessToken
       }
 
-      if (!resetSucceeded) {
-        try {
-          const rpcRes = await client.rpc<Record<string, unknown>>('reset_account_password', {
-            p_email: cleanEmail,
-            p_new_password: newPassword,
-            p_verification: cleanVerification || null
-          })
-          if (rpcRes && typeof rpcRes === 'object' && !Array.isArray(rpcRes) && rpcRes.ok === true) {
-            resetSucceeded = true
-          }
-        } catch (err) {
-          lastError = err instanceof Error ? err : new Error('Could not reset password.')
-        }
-      }
-
-      if (!resetSucceeded && lastError) {
-        throw lastError
-      }
+      await client.updateUserPassword(verifiedAccessToken, newPassword)
 
       if (registry[cleanEmail]) {
         const { saltHex, verifierHex } = hashPasswordVerifier(newPassword)
@@ -1725,16 +1986,17 @@ export class SocialService implements SocialApi {
     if (!entry) {
       throw new Error(`No account found for ${cleanEmail}.`)
     }
-    if (cleanVerification) {
-      const localProfile = this.loadProfileById(entry.userId)
-      if (
-        localProfile &&
-        localProfile.username.toLowerCase() !== cleanVerification.toLowerCase() &&
-        localProfile.friendCode.toUpperCase() !== normalizeFriendCode(cleanVerification) &&
-        localProfile.displayName.toLowerCase() !== cleanVerification.toLowerCase()
-      ) {
-        throw new Error('The username or Friend Code did not match that email account.')
-      }
+    if (!cleanVerification) {
+      throw new Error('Please enter your username or Friend Code to verify your local account.')
+    }
+    const localProfile = this.loadProfileById(entry.userId)
+    if (
+      localProfile &&
+      localProfile.username.toLowerCase() !== cleanVerification.toLowerCase() &&
+      localProfile.friendCode.toUpperCase() !== normalizeFriendCode(cleanVerification) &&
+      localProfile.displayName.toLowerCase() !== cleanVerification.toLowerCase()
+    ) {
+      throw new Error('The username or Friend Code did not match that email account.')
     }
 
     const { saltHex, verifierHex } = hashPasswordVerifier(newPassword)
@@ -1751,6 +2013,20 @@ export class SocialService implements SocialApi {
     const userId = this.requireAuthUserId()
     const email = this.activeSession?.email
 
+    // Delete cloud profile (ON DELETE CASCADE removes cloud friendships, blocks, conversations & DMs)
+    // and revoke active Supabase Auth session before wiping local state.
+    if (isUuid(userId)) {
+      const cloud = await this.getCloudClientAndToken()
+      if (cloud) {
+        await cloud.client
+          .rest(`profiles?user_id=eq.${encodeURIComponent(userId)}`, cloud.token, {
+            method: 'DELETE'
+          })
+          .catch(() => undefined)
+        await cloud.client.signOut(cloud.token)
+      }
+    }
+
     this.db.transaction(() => {
       this.db.run('DELETE FROM social_profiles WHERE user_id = ?', userId)
       if (email) {
@@ -1760,6 +2036,12 @@ export class SocialService implements SocialApi {
       }
       this.saveActiveSession(null)
     })
+
+    this.lastSyncedOwnProfileSignature = null
+    this.lastProfilesSyncedAt = null
+    this.lastCloudGraphSyncAt = 0
+    this.syncedCloudConversations.clear()
+    this.lastConvSyncAt.clear()
 
     this.emit({ type: 'state-changed' })
     return this.getState()
@@ -1899,7 +2181,7 @@ export class SocialService implements SocialApi {
       for (const candidate of variants) {
         try {
           const remote = await client.rest<Array<Record<string, unknown>>>(
-            `profiles?friend_code=ilike.${encodeURIComponent(candidate)}&select=*`,
+            `profiles?friend_code=eq.${encodeURIComponent(candidate.toUpperCase())}&select=*`,
             token
           )
           if (Array.isArray(remote) && remote.length > 0) {
@@ -1911,12 +2193,34 @@ export class SocialService implements SocialApi {
             const targetId = String(p.user_id || '')
             if (isUuid(viewerId) && isUuid(targetId) && viewerId !== targetId) {
               const [low, high] = canonicalPair(viewerId, targetId)
-              const remoteFriendships = await client
-                .rest<Array<Record<string, unknown>>>(
-                  `friendships?pair_low=eq.${encodeURIComponent(low)}&pair_high=eq.${encodeURIComponent(high)}&select=*`,
-                  token
-                )
-                .catch(() => null)
+              const [remoteFriendships, remoteBlocks] = await Promise.all([
+                client
+                  .rest<Array<Record<string, unknown>>>(
+                    `friendships?pair_low=eq.${encodeURIComponent(low)}&pair_high=eq.${encodeURIComponent(high)}&select=*`,
+                    token
+                  )
+                  .catch(() => null),
+                client
+                  .rest<Array<Record<string, unknown>>>(
+                    `user_blocks?or=(and(blocker_id.eq.${encodeURIComponent(viewerId)},blocked_id.eq.${encodeURIComponent(targetId)}),and(blocker_id.eq.${encodeURIComponent(targetId)},blocked_id.eq.${encodeURIComponent(viewerId)}))&select=*`,
+                    token
+                  )
+                  .catch(() => null)
+              ])
+              if (Array.isArray(remoteBlocks)) {
+                for (const b of remoteBlocks) {
+                  const blockerId = String(b.blocker_id || '')
+                  const blockedId = String(b.blocked_id || '')
+                  if (blockerId && blockedId) {
+                    this.db.run(
+                      'INSERT OR IGNORE INTO social_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)',
+                      blockerId,
+                      blockedId,
+                      String(b.created_at || new Date(this.now()).toISOString())
+                    )
+                  }
+                }
+              }
               if (Array.isArray(remoteFriendships) && remoteFriendships.length > 0) {
                 const rf = remoteFriendships[0]
                 const rfStatus = rf.status === 'accepted' ? 'accepted' : 'pending'
@@ -2129,7 +2433,7 @@ export class SocialService implements SocialApi {
           await this.syncOwnProfileToCloud(requesterId)
           await cloud.client.rest('friendships?on_conflict=pair_low,pair_high', cloud.token, {
             method: 'POST',
-            prefer: 'resolution=merge-duplicates',
+            prefer: 'resolution=ignore-duplicates',
             body: {
               id,
               requester_id: requesterId,
@@ -2740,7 +3044,25 @@ export class SocialService implements SocialApi {
             !Array.isArray(rpcResult) &&
             rpcResult.ok === true
 
-          if (!usedRpc) {
+          if (usedRpc) {
+            // Reconcile server-assigned timestamp so local clock skew never skips peer delta syncs
+            const serverMsg = rpcResult.message as Record<string, unknown> | undefined
+            const serverCreatedAt =
+              serverMsg && typeof serverMsg.created_at === 'string' ? serverMsg.created_at : null
+            if (serverCreatedAt && serverCreatedAt !== nowIso) {
+              this.db.run(
+                'UPDATE social_messages SET created_at = ? WHERE id = ?',
+                serverCreatedAt,
+                id
+              )
+              this.db.run(
+                'UPDATE social_conversations SET updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at END WHERE id = ?',
+                serverCreatedAt,
+                serverCreatedAt,
+                activeConversationId
+              )
+            }
+          } else {
             await Promise.all([
               cloud.client.rest(
                 'messages?on_conflict=conversation_id,sender_id,client_message_id',
@@ -2945,6 +3267,21 @@ export class SocialService implements SocialApi {
       anonKey: anonKey || previousCfg.anonKey,
       enabled: Boolean(input.enabled && (url || DEFAULT_SUPABASE_URL) && (anonKey || previousCfg.anonKey))
     }
+    const endpointChanged =
+      previousCfg.url !== nextCfg.url ||
+      previousCfg.enabled !== nextCfg.enabled ||
+      previousCfg.anonKey !== nextCfg.anonKey
+
+    if (endpointChanged && this.activeSession) {
+      // Never leak an active JWT session to a newly configured backend endpoint
+      this.saveActiveSession(null)
+    }
+    this.lastSyncedOwnProfileSignature = null
+    this.lastProfilesSyncedAt = null
+    this.lastCloudGraphSyncAt = 0
+    this.syncedCloudConversations.clear()
+    this.lastConvSyncAt.clear()
+
     this.writeEncryptedSetting(KEY_BACKEND_CFG, nextCfg)
     this.emit({ type: 'state-changed' })
     return this.getState()

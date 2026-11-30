@@ -71,8 +71,15 @@ describe('Milestone 7 — Social Accounts, Friend Codes, Custom Profiles & Autho
     const decoded = Buffer.from((rawRow?.value ?? '').replace(/^enc:/, ''), 'base64').toString('utf8')
     expect(decoded).not.toContain('Password123!')
 
-    // Direct in-app password reset works without requiring localhost:3000 browser redirect
+    // Direct in-app password reset works in Local Sandbox mode when verified, and rejects empty/wrong verification
     await service.logout()
+    await expect(
+      service.resetPassword({
+        email: 'alice@example.com',
+        newPassword: 'NewPassword456!'
+      })
+    ).rejects.toThrow(/verify/i)
+
     await expect(
       service.resetPassword({
         email: 'alice@example.com',
@@ -692,9 +699,9 @@ describe('Milestone 7 — Social Accounts, Friend Codes, Custom Profiles & Autho
       if (path === '/rest/v1/profiles') {
         if (method === 'GET') {
           const all = Array.from(cloudProfiles.values())
-          const fcIlike = search.get('friend_code')
-          if (fcIlike?.startsWith('ilike.')) {
-            const target = fcIlike.slice(6).toUpperCase()
+          const fcFilter = search.get('friend_code')
+          if (fcFilter?.startsWith('eq.') || fcFilter?.startsWith('ilike.')) {
+            const target = fcFilter.replace(/^(eq|ilike)\./, '').toUpperCase()
             return jsonRes(all.filter((p) => String(p.friend_code).toUpperCase() === target))
           }
           const uIlike = search.get('username')
@@ -888,6 +895,22 @@ describe('Milestone 7 — Social Accounts, Friend Codes, Custom Profiles & Autho
       expect(afterMsgA.conversations.length).toBe(1)
       const msgsOnA = await deviceA.listMessages(afterMsgA.conversations[0].id)
       expect(msgsOnA.some((m) => m.body === 'Hello across Supabase Cloud!')).toBe(true)
+
+      // Changing backend endpoint must clear active session so JWTs are never exfiltrated
+      const afterSwitch = await deviceA.configureBackend({
+        url: 'https://other-project.supabase.co',
+        anonKey: anonJwt,
+        enabled: true
+      })
+      expect(afterSwitch.user).toBeNull()
+
+      // Cloud password reset without recovery token or OTP must be rejected
+      await expect(
+        deviceA.resetPassword({
+          email: 'lshietra@example.com',
+          newPassword: 'NewPassword456!'
+        })
+      ).rejects.toThrow(/recovery/i)
     } finally {
       dbB.close()
       rmSync(dirB, { recursive: true, force: true })

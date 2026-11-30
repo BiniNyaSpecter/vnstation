@@ -248,6 +248,7 @@ export class SteamService implements SteamApi {
       let updatedVnCount = 0
       let reviewCount = 0
       let excludedCount = 0
+      let vndbSearchUnavailable = false
 
       for (const item of merged.values()) {
         const prevCatalog = this.deps.store.getSteamCatalogItem(item.steamAppId)
@@ -262,6 +263,7 @@ export class SteamService implements SteamApi {
 
         const releaseMatches = releaseMap.get(item.steamAppId) ?? []
         let titleCandidates: MetadataCandidate[] = []
+        let searchLookupFailed = false
 
         const needsTitleSearch =
           manualOverride === null &&
@@ -271,11 +273,19 @@ export class SteamService implements SteamApi {
           !(prevCatalog && prevCatalog.classification === 'excluded' && prevCatalog.name === item.name)
 
         if (needsTitleSearch) {
-          try {
-            const searchRes = await this.deps.metadata.search(item.name, { includeRestricted: true })
-            titleCandidates = searchRes.candidates
-          } catch {
-            titleCandidates = []
+          if (vndbSearchUnavailable) {
+            searchLookupFailed = true
+          } else {
+            try {
+              const searchRes = await this.deps.metadata.search(item.name, {
+                includeRestricted: options.allowAdult
+              })
+              titleCandidates = searchRes.candidates
+            } catch {
+              searchLookupFailed = true
+              vndbSearchUnavailable = true
+              titleCandidates = []
+            }
           }
         } else if (prevCatalog && prevCatalog.candidateMatches.length > 0) {
           titleCandidates = prevCatalog.candidateMatches.map((c) => ({
@@ -301,15 +311,24 @@ export class SteamService implements SteamApi {
                 vndbTitle: userLinkedVndbTitle,
                 candidateMatches: prevCatalog?.candidateMatches ?? []
               }
-            : classifySteamEntry({
-                steamAppId: item.steamAppId,
-                name: item.name,
-                manualOverride,
-                existingVndbId: userLinkedVndbId,
-                existingVndbTitle: userLinkedVndbTitle,
-                releaseMatches,
-                titleCandidates
-              })
+            : searchLookupFailed
+              ? {
+                  classification: 'review' as const,
+                  confidence: 'low' as const,
+                  reason: 'VNDB lookup was rate-limited or offline — sync again later to classify.',
+                  vndbId: null,
+                  vndbTitle: null,
+                  candidateMatches: prevCatalog?.candidateMatches ?? []
+                }
+              : classifySteamEntry({
+                  steamAppId: item.steamAppId,
+                  name: item.name,
+                  manualOverride,
+                  existingVndbId: userLinkedVndbId,
+                  existingVndbTitle: userLinkedVndbTitle,
+                  releaseMatches,
+                  titleCandidates
+                })
 
         let gameId: string | null = existingEntry?.id ?? null
 

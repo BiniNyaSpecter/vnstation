@@ -1,11 +1,5 @@
 import type { GameLauncher, LibraryRepository, MetadataApi, PreferencesRepository, SocialApi, SteamApi } from '@shared/contracts'
 import { createSampleSnapshot } from '@shared/sampleLibrary'
-import {
-  DEFAULT_SUPABASE_ANON_KEY,
-  DEFAULT_SUPABASE_URL,
-  type ResetPasswordInput,
-  type SocialSessionState
-} from '@shared/social'
 import { LocalStoragePreferences } from '@renderer/lib/prefs'
 import { bridge } from './bridge'
 import { InMemoryLibraryRepository } from './inMemoryLibraryRepository'
@@ -13,51 +7,6 @@ import { StubGameLauncher } from './stubGameLauncher'
 import { unavailableMetadata } from './unavailableMetadata'
 import { unavailableSocial } from './unavailableSocial'
 import { unavailableSteam } from './unavailableSteam'
-
-async function fallbackResetPasswordViaCloud(
-  socialBridge: SocialApi,
-  input: ResetPasswordInput
-): Promise<SocialSessionState> {
-  const cleanEmail = (input.email ?? '').trim().toLowerCase()
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new Error('Please enter a valid email address.')
-  }
-  const newPassword = input.newPassword ?? ''
-  if (newPassword.length < 8 || newPassword.length > 128) {
-    throw new Error('Password must be between 8 and 128 characters.')
-  }
-
-  const currentState = await socialBridge.getState().catch(() => null)
-  const supabaseUrl = (
-    currentState?.backendInfo?.supabaseUrl || DEFAULT_SUPABASE_URL
-  ).replace(/\/+$/, '')
-  const anonKey = DEFAULT_SUPABASE_ANON_KEY
-
-  const res = await fetch(`${supabaseUrl}/rest/v1/rpc/reset_account_password`, {
-    method: 'POST',
-    headers: {
-      apikey: anonKey,
-      Authorization: `Bearer ${anonKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      p_email: cleanEmail,
-      p_new_password: newPassword,
-      p_verification: input.verification?.trim() || null
-    })
-  })
-
-  if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as Record<string, unknown>
-    const msg =
-      (errData.message as string) ||
-      (errData.details as string) ||
-      'Could not reset password.'
-    throw new Error(msg)
-  }
-
-  return socialBridge.login({ email: cleanEmail, password: newPassword })
-}
 
 function createResilientSocialService(socialBridge: SocialApi): SocialApi {
   return {
@@ -69,19 +18,9 @@ function createResilientSocialService(socialBridge: SocialApi): SocialApi {
     requestPasswordReset: (email) => socialBridge.requestPasswordReset(email),
     resetPassword: async (input) => {
       if (typeof socialBridge.resetPassword === 'function') {
-        try {
-          return await socialBridge.resetPassword(input)
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          if (
-            !msg.includes('No handler registered') &&
-            !msg.includes('is not a function')
-          ) {
-            throw err
-          }
-        }
+        return socialBridge.resetPassword(input)
       }
-      return fallbackResetPasswordViaCloud(socialBridge, input)
+      throw new Error('Please restart VNStation to complete password reset.')
     },
     deleteAccount: () => socialBridge.deleteAccount(),
     updateProfile: (patch) => socialBridge.updateProfile(patch),

@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { SocialApi } from '@shared/social'
 
-const RECOVERY_HTML = `<!doctype html>
+function buildRecoveryHtml(csrfToken: string): string {
+  return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -40,28 +42,10 @@ const RECOVERY_HTML = `<!doctype html>
       padding: 28px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
     }
-    h1 {
-      margin: 0 0 6px;
-      font-size: 20px;
-      font-weight: 700;
-    }
-    p.sub {
-      margin: 0 0 20px;
-      color: var(--muted);
-      font-size: 13.5px;
-      line-height: 1.5;
-    }
-    label {
-      display: block;
-      margin-bottom: 14px;
-    }
-    label span {
-      display: block;
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--muted);
-      margin-bottom: 6px;
-    }
+    h1 { margin: 0 0 6px; font-size: 20px; font-weight: 700; }
+    p.sub { margin: 0 0 20px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+    label { display: block; margin-bottom: 14px; }
+    label span { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
     input {
       width: 100%;
       padding: 10px 12px;
@@ -72,9 +56,7 @@ const RECOVERY_HTML = `<!doctype html>
       font-size: 14px;
       outline: none;
     }
-    input:focus {
-      border-color: var(--accent);
-    }
+    input:focus { border-color: var(--accent); }
     button {
       width: 100%;
       margin-top: 6px;
@@ -87,30 +69,10 @@ const RECOVERY_HTML = `<!doctype html>
       font-size: 14px;
       cursor: pointer;
     }
-    button:disabled {
-      opacity: 0.6;
-      cursor: default;
-    }
-    .msg {
-      margin-top: 14px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      font-size: 13px;
-      line-height: 1.45;
-      display: none;
-    }
-    .msg.error {
-      display: block;
-      background: rgba(255, 122, 138, 0.12);
-      border: 1px solid rgba(255, 122, 138, 0.35);
-      color: var(--danger);
-    }
-    .msg.ok {
-      display: block;
-      background: rgba(94, 234, 212, 0.12);
-      border: 1px solid rgba(94, 234, 212, 0.35);
-      color: var(--ok);
-    }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .msg { margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; display: none; }
+    .msg.error { display: block; background: rgba(255, 122, 138, 0.12); border: 1px solid rgba(255, 122, 138, 0.35); color: var(--danger); }
+    .msg.ok { display: block; background: rgba(94, 234, 212, 0.12); border: 1px solid rgba(94, 234, 212, 0.35); color: var(--ok); }
   </style>
 </head>
 <body>
@@ -136,9 +98,13 @@ const RECOVERY_HTML = `<!doctype html>
   </main>
   <script>
     (function () {
+      const csrfToken = ${JSON.stringify(csrfToken)};
       const hash = window.location.hash.replace(/^#/, '');
       const params = new URLSearchParams(hash || window.location.search);
       const accessToken = params.get('access_token') || '';
+      if (window.location.hash || window.location.search) {
+        try { window.history.replaceState(null, '', '/'); } catch (_e) {}
+      }
       const emailInput = document.getElementById('email');
       const passInput = document.getElementById('password');
       const confirmInput = document.getElementById('confirm');
@@ -149,7 +115,9 @@ const RECOVERY_HTML = `<!doctype html>
         try {
           const parts = accessToken.split('.');
           if (parts.length >= 2) {
-            const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+            let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4 !== 0) b64 += '=';
+            const payload = JSON.parse(atob(b64));
             if (payload && payload.email) {
               emailInput.value = payload.email;
             }
@@ -161,6 +129,12 @@ const RECOVERY_HTML = `<!doctype html>
         e.preventDefault();
         statusBox.className = 'msg';
         statusBox.textContent = '';
+
+        if (!accessToken) {
+          statusBox.className = 'msg error';
+          statusBox.textContent = 'Missing recovery token. Please open the password reset link directly from your email.';
+          return;
+        }
 
         const email = emailInput.value.trim();
         const newPassword = passInput.value;
@@ -182,7 +156,10 @@ const RECOVERY_HTML = `<!doctype html>
         try {
           const res = await fetch('/api/reset', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-VNStation-CSRF': csrfToken
+            },
             body: JSON.stringify({
               email: email,
               newPassword: newPassword,
@@ -207,23 +184,82 @@ const RECOVERY_HTML = `<!doctype html>
   </script>
 </body>
 </html>`
+}
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store'
+}
 
 export function startLocalRecoveryServer(
   social: SocialApi,
   onSuccessFocusWindow?: () => void,
-  port = 3000
+  port = 3000,
+  autoCloseMs = 15 * 60_000
 ): Server {
+  const csrfToken = randomBytes(24).toString('hex')
+  const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`])
+  const allowedOrigins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`])
+  const html = buildRecoveryHtml(csrfToken)
+
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleAutoClose = (server: Server) => {
+    if (idleTimer) clearTimeout(idleTimer)
+    if (autoCloseMs > 0) {
+      idleTimer = setTimeout(() => {
+        try {
+          server.close()
+        } catch {
+          // ignore
+        }
+      }, autoCloseMs)
+      idleTimer.unref?.()
+    }
+  }
+
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const host = (req.headers.host ?? '').toLowerCase()
+    if (!allowedHosts.has(host)) {
+      res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Forbidden host.')
+      return
+    }
+
     const method = (req.method ?? 'GET').toUpperCase()
     const url = req.url ?? '/'
 
     if (method === 'POST' && url.startsWith('/api/reset')) {
+      const origin = (req.headers.origin ?? '').toLowerCase()
+      const contentType = (req.headers['content-type'] ?? '').toLowerCase()
+      const headerCsrf = String(req.headers['x-vnstation-csrf'] ?? '')
+
+      if (
+        !allowedOrigins.has(origin) ||
+        !contentType.includes('application/json') ||
+        headerCsrf !== csrfToken
+      ) {
+        res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, message: 'Invalid request origin or security token.' }))
+        return
+      }
+
       let raw = ''
+      let tooLarge = false
       req.setEncoding('utf8')
       req.on('data', (chunk: string) => {
-        if (raw.length < 16_384) raw += chunk
+        if (tooLarge) return
+        raw += chunk
+        if (raw.length > 16_384) {
+          tooLarge = true
+          res.writeHead(413, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ ok: false, message: 'Request payload too large.' }))
+          req.destroy()
+        }
       })
       req.on('end', () => {
+        if (tooLarge) return
         void (async () => {
           try {
             const parsed = JSON.parse(raw || '{}') as {
@@ -231,23 +267,32 @@ export function startLocalRecoveryServer(
               newPassword?: string
               recoveryAccessToken?: string
             }
+            const recoveryAccessToken = String(parsed.recoveryAccessToken ?? '').trim()
+            if (!recoveryAccessToken) {
+              throw new Error('A valid recovery token is required.')
+            }
             const state = await social.resetPassword({
               email: String(parsed.email ?? ''),
               newPassword: String(parsed.newPassword ?? ''),
-              recoveryAccessToken: parsed.recoveryAccessToken
-                ? String(parsed.recoveryAccessToken)
-                : undefined
+              recoveryAccessToken
             })
             onSuccessFocusWindow?.()
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+            res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' })
             res.end(
               JSON.stringify({
                 ok: true,
                 displayName: state.profile?.displayName ?? state.user?.email ?? ''
               })
             )
+            setTimeout(() => {
+              try {
+                server.close()
+              } catch {
+                // ignore
+              }
+            }, 3_000).unref?.()
           } catch (err) {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+            res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' })
             res.end(
               JSON.stringify({
                 ok: false,
@@ -261,10 +306,19 @@ export function startLocalRecoveryServer(
     }
 
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store'
+      'Content-Security-Policy':
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'"
     })
-    res.end(RECOVERY_HTML)
+    res.end(html)
+  })
+
+  server.on('close', () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer)
+      idleTimer = null
+    }
   })
 
   server.on('error', () => {
@@ -272,5 +326,6 @@ export function startLocalRecoveryServer(
   })
 
   server.listen(port, '127.0.0.1')
+  scheduleAutoClose(server)
   return server
 }

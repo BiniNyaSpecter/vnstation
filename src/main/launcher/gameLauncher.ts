@@ -65,6 +65,7 @@ interface ActiveSession {
   watchFolders: string[]
   pollTimer: ReturnType<typeof setInterval> | null
   polling: boolean
+  consecutiveMisses: number
   closed: boolean
 }
 
@@ -118,7 +119,7 @@ export class ProcessGameLauncher implements GameLauncher {
     this.launchSteamUri = options.launchSteamUri
     this.window = options.window
     this.now = options.now ?? (() => new Date())
-    this.folderPollMs = options.folderPollMs ?? 5_000
+    this.folderPollMs = options.folderPollMs ?? 10_000
   }
 
   async launch(rawGameId: string, options: LaunchOptions): Promise<LaunchResult> {
@@ -221,7 +222,19 @@ export class ProcessGameLauncher implements GameLauncher {
       }
     }
 
-    if (watchFolders.length > 0 && (await this.isAnyWatchFolderActive(watchFolders))) {
+    let folderActive = false
+    if (watchFolders.length > 0) {
+      folderActive = await this.isAnyWatchFolderActive(watchFolders)
+      if (!folderActive && this.folderPollMs >= 1_000) {
+        // Give Steam a bounded startup grace window to actually spawn the game process
+        for (let attempt = 0; attempt < 3 && !folderActive; attempt++) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 3_000))
+          folderActive = await this.isAnyWatchFolderActive(watchFolders)
+        }
+      }
+    }
+
+    if (watchFolders.length > 0 && folderActive) {
       const session: ActiveSession = {
         gameId,
         sessionId,
@@ -232,6 +245,7 @@ export class ProcessGameLauncher implements GameLauncher {
         watchFolders,
         pollTimer: null,
         polling: false,
+        consecutiveMisses: 0,
         closed: false
       }
       this.active.set(gameId, session)
@@ -340,38 +354,43 @@ export class ProcessGameLauncher implements GameLauncher {
       child.on('spawn', () => {
         if (settled) return
         settled = true
-        const startedDate = this.now()
-        const startedAt = startedDate.toISOString()
-        const { sessionId, entry } = this.store.startPlaySession(gameId, startedAt)
+        try {
+          const startedDate = this.now()
+          const startedAt = startedDate.toISOString()
+          const { sessionId, entry } = this.store.startPlaySession(gameId, startedAt)
 
-        const session: ActiveSession = {
-          gameId,
-          sessionId,
-          startedAt,
-          startedAtMs: startedDate.getTime(),
-          mode: 'process',
-          restoreOnExit: options.restoreOnExit,
-          watchFolders,
-          pollTimer: null,
-          polling: false,
-          closed: false
-        }
-        this.active.set(gameId, session)
-
-        if (options.minimizeOnLaunch) {
-          try {
-            this.window?.minimize()
-          } catch {
-            // Window state changes are best-effort.
+          const session: ActiveSession = {
+            gameId,
+            sessionId,
+            startedAt,
+            startedAtMs: startedDate.getTime(),
+            mode: 'process',
+            restoreOnExit: options.restoreOnExit,
+            watchFolders,
+            pollTimer: null,
+            polling: false,
+            consecutiveMisses: 0,
+            closed: false
           }
-        }
+          this.active.set(gameId, session)
 
-        this.emit({
-          type: 'started',
-          game: { gameId, startedAt, mode: 'process' },
-          entry
-        })
-        resolve({ ok: true, startedAt })
+          if (options.minimizeOnLaunch) {
+            try {
+              this.window?.minimize()
+            } catch {
+              // Window state changes are best-effort.
+            }
+          }
+
+          this.emit({
+            type: 'started',
+            game: { gameId, startedAt, mode: 'process' },
+            entry
+          })
+          resolve({ ok: true, startedAt })
+        } catch (error) {
+          resolve(translateSpawnError(error))
+        }
       })
 
       child.on('exit', (code) => {
@@ -410,8 +429,16 @@ export class ProcessGameLauncher implements GameLauncher {
     session.polling = true
     try {
       const alive = await this.isAnyWatchFolderActive(session.watchFolders)
-      if (!session.closed && !alive) {
-        this.finishSession(session, 'folder', exitCode, session.restoreOnExit)
+      if (!session.closed) {
+        if (alive) {
+          session.consecutiveMisses = 0
+        } else {
+          session.consecutiveMisses += 1
+          const requiredMisses = this.folderPollMs >= 1_000 ? 2 : 1
+          if (session.consecutiveMisses >= requiredMisses) {
+            this.finishSession(session, 'folder', exitCode, session.restoreOnExit)
+          }
+        }
       }
     } finally {
       session.polling = false
