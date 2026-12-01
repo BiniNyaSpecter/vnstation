@@ -19,7 +19,6 @@
   <a href="#controller--keyboard-navigation">Controls</a> •
   <a href="#steam-integration">Steam Integration</a> •
   <a href="#social-platform--profiles">Social & Profiles</a> •
-  <a href="#architecture--privacy">Architecture & Privacy</a> •
   <a href="#support">Support</a>
 </p>
 
@@ -157,34 +156,6 @@ VNStation includes an optional social layer with zero telemetry:
 - **Supabase Cloud Sync:** Connect to the pre-configured live Supabase backend or host your own using `supabase/migrations/20261026000000_social_platform.sql`.
 - **Safe Image Uploads:** Profile avatars and custom header banners are compressed and sanitized client-side to prevent network bloat or broken external URLs.
 - **Absolute Privacy:** Local executable paths (e.g. `D:\VisualNovels\...`) and personal game notes are strictly local and are never transmitted to friends or servers.
-
----
-
-## Architecture & Privacy
-
-```
-┌────────────────────────────────────────────────────────┐
-│                   VNStation Desktop                    │
-│                                                        │
-│  ┌─────────────────────────┐  ┌─────────────────────┐  │
-│  │   Renderer Process      │  │     Main Process    │  │
-│  │  (React 19 + TypeScript)│  │   (Node 22 runtime) │  │
-│  │                         │  │                     │  │
-│  │  • Spatial Nav Engine   │  │  • SQLite Storage   │  │
-│  │  • Web Audio Synths     │  │  • Process Tracker  │  │
-│  │  • Profile Studio UI    │  │  • DPAPI Encryption │  │
-│  └───────────┬─────────────┘  └──────────┬──────────┘  │
-│              │ ContextBridge IPC         │             │
-└──────────────┼───────────────────────────┼─────────────┘
-               │                           │
-               ▼                           ▼
-        VNDB Kana API              Supabase Cloud
-     (api.vndb.org/kana)       (PostgreSQL + RLS + DM)
-```
-
-- **Local Database:** `%APPDATA%\VNStation\library.db` (SQLite with automatic schema migrations).
-- **Artwork Cache:** Caches VNDB covers and character portraits on disk for instant offline access.
-- **Security:** Strict Electron context isolation, CSP headers enabled, and OS-level DPAPI credential encryption. Elevated Supabase service keys are explicitly blocked from client runtimes.
 
 ---
 
