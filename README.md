@@ -29,7 +29,7 @@
 
 ## Overview
 
-**VNStation** is a modern, living-room-ready desktop visual novel hub designed for enthusiasts who cherish both literary depth and console polish.
+**VNStation** is a modern, living room ready desktop visual novel hub designed for enthusiasts who cherish both literary depth and console polish.
 
 It connects to your existing visual novels and launches the original executables directly without altering, moving, or tampering with your game files. Whether your library consists of standalone retail releases, fan translations, or Steam downloads, VNStation consolidates them into an elegant console interface with automated VNDB metadata, full character compendiums, process tree playtime tracking, and an optional nostalgic MySpace-inspired community layer.
 
@@ -194,7 +194,7 @@ VNStation is free, open-source, and developed as a passion project for the visua
 
 [![Support me on SociaBuzz](https://img.shields.io/badge/Support%20Me%20on-SociaBuzz%20Tribe-76B82A?style=for-the-badge)](https://sociabuzz.com/lshietra/tribe)
 
-Even a star on GitHub or sharing VNStation with fellow VN readers helps a ton—thank you!
+Even a star on GitHub or sharing VNStation will helps a ton!, thank you!
 
 ---
 
