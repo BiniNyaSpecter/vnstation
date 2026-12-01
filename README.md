@@ -4,13 +4,14 @@
 
 **A console-grade visual novel launcher, library manager, and social platform for Windows.**
 
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.1%20Closed%20Beta-indigo?style=for-the-badge)](https://github.com/BiniNyaSpecter/vnstation/releases)
+[![Version](https://img.shields.io/badge/version-1.2.0--beta.1%20Public%20Beta-indigo?style=for-the-badge)](https://github.com/BiniNyaSpecter/vnstation/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue?style=for-the-badge&logo=windows)](https://github.com/BiniNyaSpecter/vnstation)
-[![Tests](https://img.shields.io/badge/tests-275%20passing-brightgreen?style=for-the-badge)](https://github.com/BiniNyaSpecter/vnstation)
+[![Tests](https://img.shields.io/badge/tests-283%20passing-brightgreen?style=for-the-badge)](https://github.com/BiniNyaSpecter/vnstation)
 [![Electron](https://img.shields.io/badge/Electron-44.0-cyan?style=for-the-badge&logo=electron)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19.2-61DAFB?style=for-the-badge&logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![SQLite](https://img.shields.io/badge/Database-SQLite-003B57?style=for-the-badge&logo=sqlite)](https://sqlite.org/)
+[![Support](https://img.shields.io/badge/Support-SociaBuzz-76B82A?style=for-the-badge&logo=heart&logoColor=white)](https://sociabuzz.com/lshietra/tribe)
 
 <p align="center">
   <a href="#key-features">Key Features</a> •
@@ -18,7 +19,8 @@
   <a href="#controller--keyboard-navigation">Controls</a> •
   <a href="#steam-integration">Steam Integration</a> •
   <a href="#social-platform--profiles">Social & Profiles</a> •
-  <a href="#architecture--privacy">Architecture & Privacy</a>
+  <a href="#architecture--privacy">Architecture & Privacy</a> •
+  <a href="#support">Support</a>
 </p>
 
 </div>
@@ -72,14 +74,14 @@ It connects to your existing visual novels and launches the original executables
 
 ## Getting Started
 
-### Windows Closed Beta Executables
+### Windows Public Beta Executables
 
 Download the latest release from the [Releases](https://github.com/BiniNyaSpecter/vnstation/releases) page:
-- **Installer:** `VNStation-Setup-1.0.0-beta.1.exe`
-- **Portable Unpacked:** `VNStation-1.0.0-beta.1-win-x64.zip`
+- **Installer:** `VNStation-Setup-1.2.0-beta.1.exe`
+- **Portable Unpacked:** `VNStation-1.2.0-beta.1-win-x64.zip`
 
 > [!NOTE]
-> Since this is a community Closed Beta build, Windows SmartScreen may present an untrusted publisher dialog. Click **More info** → **Run anyway**.
+> Since this is a community Public Beta build, Windows SmartScreen may present an untrusted publisher dialog. Click **More info** → **Run anyway**.
 
 ---
 
@@ -186,6 +188,16 @@ VNStation includes an optional social layer with zero telemetry:
 
 ---
 
+## Support
+
+VNStation is free, open-source, and developed as a passion project for the visual novel community. If you enjoy using it and would like to support ongoing development, hosting, and future updates, you can leave a tip or join my SociaBuzz Tribe:
+
+[![Support me on SociaBuzz](https://img.shields.io/badge/Support%20Me%20on-SociaBuzz%20Tribe-76B82A?style=for-the-badge)](https://sociabuzz.com/lshietra/tribe)
+
+Even a star on GitHub or sharing VNStation with fellow VN readers helps a ton—thank you!
+
+---
+
 ## License & Attribution
 
 - Built with [Electron](https://www.electronjs.org/), [React](https://react.dev/), [Vite](https://vite.dev/), and [TypeScript](https://www.typescriptlang.org/).
@@ -195,5 +207,5 @@ VNStation includes an optional social layer with zero telemetry:
 ---
 
 <div align="center">
-  <sub>A Love letter for old Ass Visual Novel · Closed Beta v1.0.0</sub>
+  <sub>A Love letter for old Ass Visual Novel · Public Beta v1.2</sub>
 </div>
