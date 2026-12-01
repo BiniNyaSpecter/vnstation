@@ -23,3 +23,6 @@ Thumbs.db
 *.db
 *.db-journal
 *.db.backup*
+
+# Local documentation and screenshots
+docs/
