@@ -64,7 +64,7 @@ export function Backdrop({
   })
 
   useEffect(() => {
-    if (!backgroundUrl) return
+    if (hidden || !backgroundUrl) return
     let cancelled = false
     const show = (src: string): void => {
       if (cancelled) return
@@ -87,7 +87,7 @@ export function Backdrop({
     return () => {
       cancelled = true
     }
-  }, [backgroundUrl, backgroundFallbackUrl])
+  }, [hidden, backgroundUrl, backgroundFallbackUrl])
 
   const settle = (key: number): void => setLayers((current) => current.filter((layer) => layer.key >= key))
 
@@ -124,7 +124,7 @@ function BackdropImage({ src, fallback, enter, onEntered }: { src: string; fallb
       className={enter ? 'backdrop__img backdrop__img--in' : 'backdrop__img'}
       src={failed ? fallback : src}
       alt=""
-      decoding="sync"
+      decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
       onAnimationEnd={(event) => {

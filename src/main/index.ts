@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, Menu, net, protocol, safeStorage, shell } from 'electron'
+import { existsSync } from 'node:fs'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
 import { APP_CONFIG } from '@shared/app-config'
@@ -23,6 +24,7 @@ import { startLocalRecoveryServer } from './social/recoveryServer'
 import { SocialService } from './social/socialService'
 import { SteamService } from './steam/steamService'
 import { fallbackCipher, type SecretCipher, SteamWebApiClient } from './steam/steamWebApi'
+import { StoreService } from './store/storeService'
 
 const isDev = !app.isPackaged
 const devServerUrl = isDev ? process.env['ELECTRON_RENDERER_URL'] : undefined
@@ -37,6 +39,15 @@ let database: Database | null = null
 let launcher: ProcessGameLauncher | null = null
 let recoveryServer: Server | null = null
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    join(app.getAppPath(), 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    join(app.getAppPath(), 'build', 'icon.png'),
+    join(__dirname, '../../build/icon.png')
+  ]
+  return candidates.find((p) => existsSync(p))
+}
+
 function createMainWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
@@ -45,6 +56,7 @@ function createMainWindow(): BrowserWindow {
     minHeight: 600,
     show: false,
     title: APP_CONFIG.name,
+    icon: resolveAppIconPath(),
     backgroundColor: '#0c0e1c',
     autoHideMenuBar: true,
     webPreferences: {
@@ -138,6 +150,15 @@ async function start(): Promise<void> {
     cipher
   })
 
+  const storeHub = new StoreService({
+    fetcher,
+    cache: responseCache,
+    scheduler: new RequestScheduler({ minIntervalMs: 180, maxPerWindow: 120, windowMs: 5 * 60_000 }),
+    userAgent: `${APP_CONFIG.name}/${app.getVersion()}`,
+    openExternal: (url) => shell.openExternal(url),
+    getLibraryEntries: () => store.snapshot().entries
+  })
+
   const social = new SocialService({
     db: database,
     cipher,
@@ -226,6 +247,7 @@ async function start(): Promise<void> {
     settings: new SettingsStore(database),
     metadata,
     steam,
+    store: storeHub,
     social,
     launcher,
     databasePath

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { VerifyResult } from '@shared/contracts'
 import type { PlayHistory, SessionTracking } from '@shared/launcher'
+import { STORE_BY_ID, type StoreOffer } from '@shared/store'
 import type { Game } from '@shared/types'
 import { CharacterSection } from '@renderer/components/game/CharacterSection'
 import { GameActions } from '@renderer/components/game/GameActions'
@@ -208,6 +209,7 @@ function DetailsContent({ game }: { game: Game }) {
                   ['Added', formatRelativeDate(game.addedAt)]
                 ]}
               />
+              <WhereToBuyCard game={game} />
               <PlayHistoryCard game={game} isRunning={Boolean(running)} />
             </aside>
           </section>
@@ -222,6 +224,90 @@ const TRACKING_NOTES: Partial<Record<SessionTracking, string>> = {
   handoff: 'launcher exited early',
   'app-closed': 'VNStation closed',
   interrupted: 'interrupted'
+}
+
+function WhereToBuyCard({ game }: { game: Game }) {
+  const allowAdult = useAppStore((state) => state.prefs.showRestricted)
+  const showToast = useAppStore((state) => state.showToast)
+  const vndbId = game.source?.provider === 'vndb' ? game.source.externalId : null
+  const [offers, setOffers] = useState<StoreOffer[]>([])
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (!vndbId) {
+      setOffers([])
+      return
+    }
+    let live = true
+    setLoading(true)
+    services.store
+      .getOffersForVn(vndbId, { allowAdult })
+      .then((list) => {
+        if (live) setOffers(list)
+      })
+      .catch(() => {
+        if (live) setOffers([])
+      })
+      .finally(() => {
+        if (live) setLoading(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [vndbId, allowAdult])
+
+  if (!vndbId || (!loading && offers.length === 0)) return null
+
+  return (
+    <section className="info-card">
+      <h2 className="section-title">Where to buy</h2>
+      <p className="info-card__note">Official store pages with live DLsite &amp; Steam pricing.</p>
+      {loading ? (
+        <div className="details-stores">
+          <div className="skeleton" style={{ height: 38, borderRadius: 10 }} />
+        </div>
+      ) : (
+        <div className="details-stores">
+          {offers.map((offer) => {
+            const def = STORE_BY_ID[offer.storeId]
+            return (
+              <button
+                key={`${offer.storeId}-${offer.externalId}`}
+                type="button"
+                className="details-stores__btn"
+                style={{ '--store-accent': def?.accent ?? 'var(--accent)' } as React.CSSProperties}
+                data-nav=""
+                onClick={() => {
+                  void services.store.openStoreUrl(offer.url).catch((err) => {
+                    showToast(
+                      err instanceof Error ? err.message : `Could not open ${offer.storeName}.`,
+                      'error'
+                    )
+                  })
+                }}
+              >
+                <span className="details-stores__left">
+                  <span className="store-pill__dot" style={{ background: def?.accent ?? 'var(--accent)' }} />
+                  <span>{offer.storeName}</span>
+                </span>
+                <span className="details-stores__right">
+                  {offer.price && (
+                    <span className={cx('store-price', offer.price.onSale && 'is-sale')}>
+                      {offer.price.onSale && (
+                        <span className="store-price__disc">-{offer.price.discountPercent}%</span>
+                      )}
+                      <span className="store-price__curr">{offer.price.formatted}</span>
+                    </span>
+                  )}
+                  <Icon name="external" size={14} />
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
 }
 
 function PlayHistoryCard({ game, isRunning }: { game: Game; isRunning: boolean }) {

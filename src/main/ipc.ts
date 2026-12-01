@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent, type OpenDialogOptions } from 'electron'
 import { IPC } from '@shared/ipc'
 import type { AppInfo, PickExecutableResult, PickFolderResult, ScanFolderResult } from '@shared/api'
-import type { GameLauncher, LibraryRepository, PreferencesRepository, SocialApi, SteamApi } from '@shared/contracts'
+import type { GameLauncher, LibraryRepository, PreferencesRepository, SocialApi, SteamApi, StoreApi } from '@shared/contracts'
 import { InvalidExecutableError, validateDirectory, validateExecutable } from './executables'
 import { scanFolderForExecutables } from './folderScanner'
 import { toResult } from './ipcResult'
@@ -12,6 +12,7 @@ import {
   parseBooleanFlag,
   parseCharactersOptions,
   parseClassificationOverride,
+  parseDlsiteWorkId,
   parseEmailInput,
   parseExternalId,
   parseFriendCodeInput,
@@ -31,6 +32,9 @@ import {
   parseSteamAppId,
   parseSteamConnectInput,
   parseSteamSyncOptions,
+  parseStoreBrowseQuery,
+  parseStoreRecommendationOptions,
+  parseStoreUrl,
   parseSupabaseConfigInput,
   parseViewAs,
   parseVndbUrl
@@ -43,6 +47,7 @@ export interface IpcDependencies {
   settings: PreferencesRepository
   metadata: MetadataService
   steam?: SteamApi
+  store?: StoreApi
   social?: SocialApi
   launcher: GameLauncher
   databasePath: string
@@ -111,7 +116,7 @@ async function scanFolder(event: IpcMainInvokeEvent): Promise<ScanFolderResult> 
 }
 
 /** Registers every allowlisted IPC handler. Add new channels to `shared/ipc.ts` first. */
-export function registerIpcHandlers({ isTrustedUrl, library, settings, metadata, steam, social, launcher, databasePath }: IpcDependencies): void {
+export function registerIpcHandlers({ isTrustedUrl, library, settings, metadata, steam, store, social, launcher, databasePath }: IpcDependencies): void {
   /** Registers one channel: checks the sender, runs the handler, returns the envelope. */
   const handle = <Args extends unknown[], R>(
     channel: string,
@@ -183,6 +188,20 @@ export function registerIpcHandlers({ isTrustedUrl, library, settings, metadata,
       steam.linkCatalogVndb(parseSteamAppId(appId), parseExternalId(externalId), parseRefreshOptions(options))
     )
     handle(IPC.steam.cleanupUnavailable, () => steam.cleanupUnavailable())
+  }
+
+  if (store) {
+    handle(IPC.store.browse, (_e, query: never) => store.browse(parseStoreBrowseQuery(query)))
+    handle(IPC.store.getRecommendations, (_e, options: never) =>
+      store.getRecommendations(parseStoreRecommendationOptions(options))
+    )
+    handle(IPC.store.getOffersForVn, (_e, vndbId: never, options: never) =>
+      store.getOffersForVn(parseExternalId(vndbId), parseRefreshOptions(options))
+    )
+    handle(IPC.store.lookupDlsiteWork, (_e, workId: never, options: never) =>
+      store.lookupDlsiteWork(parseDlsiteWorkId(workId), parseRefreshOptions(options))
+    )
+    handle(IPC.store.openStoreUrl, (_e, url: never) => store.openStoreUrl(parseStoreUrl(url)))
   }
 
   if (social) {

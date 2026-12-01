@@ -6,6 +6,7 @@ import { useAppStore, type Route } from '@renderer/state/appStore'
 const ITEMS: Array<{ name: Route['name']; label: string }> = [
   { name: 'home', label: 'Home' },
   { name: 'library', label: 'Library' },
+  { name: 'store', label: 'Store' },
   { name: 'recent', label: 'Recent' },
   { name: 'favorites', label: 'Favorites' },
   { name: 'collections', label: 'Collections' },

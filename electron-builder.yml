@@ -4,8 +4,11 @@ directories:
   output: release
 files:
   - out/**
+  - build/icon.ico
+  - build/icon.png
   - package.json
 win:
+  icon: build/icon.ico
   signAndEditExecutable: false
   target:
     - target: nsis
@@ -14,4 +17,7 @@ win:
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
   artifactName: ${productName}-Setup-${version}.${ext}

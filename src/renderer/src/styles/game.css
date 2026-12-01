@@ -260,17 +260,11 @@
   box-shadow: 0 0 0 1px var(--line-strong), 0 12px 28px rgba(0, 0, 0, 0.5);
 }
 
-/* Selected: a bright frame with a slowly pulsing accent glow, lifted slightly, like a focused console tile. */
+/* Selected: a bright frame with an accent glow, lifted slightly, like a focused console tile.
+   Static box-shadow avoids continuous 60fps per-frame repaints on integrated GPUs. */
 .tile.is-selected .tile__art {
   transform: translateY(-4px);
-  box-shadow: 0 0 0 2px rgba(241, 239, 248, 0.95), 0 0 24px 2px color-mix(in srgb, var(--accent) 30%, transparent), 0 18px 40px rgba(0, 0, 0, 0.6);
-  animation: focus-pulse 2.6s ease-in-out infinite;
-}
-
-@keyframes focus-pulse {
-  50% {
-    box-shadow: 0 0 0 2px #fff, 0 0 42px 8px color-mix(in srgb, var(--accent) 55%, transparent), 0 18px 40px rgba(0, 0, 0, 0.6);
-  }
+  box-shadow: 0 0 0 2px rgba(241, 239, 248, 0.95), 0 0 26px 3px color-mix(in srgb, var(--accent) 36%, transparent), 0 18px 40px rgba(0, 0, 0, 0.6);
 }
 
 /* Keyboard or controller focus adds the accent ring on top. */
@@ -428,6 +422,9 @@
 .grid .tile,
 .grid .tile.is-selected {
   --w: 100%;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 290px;
+  contain: layout style;
 }
 
 /* Caution badge on tiles for games rated 18+. */

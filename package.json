@@ -1,7 +1,7 @@
 {
   "name": "vnstation",
   "productName": "VNStation",
-  "version": "1.0.0-beta.1",
+  "version": "1.2.0-beta.1",
   "description": "A console-style personal visual novel library and launcher.",
   "author": "Lshietra",
   "homepage": "https://github.com/BiniNyaSpecter/vnstation",

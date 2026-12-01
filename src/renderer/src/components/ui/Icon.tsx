@@ -5,7 +5,7 @@ export type IconName =
   | 'home' | 'library' | 'recent' | 'heart' | 'heartFilled' | 'collections' | 'settings' | 'search'
   | 'plus' | 'play' | 'info' | 'more' | 'chevronLeft' | 'chevronRight' | 'chevronDown' | 'close'
   | 'grid' | 'shelf' | 'check' | 'alert' | 'panel' | 'folder' | 'copy' | 'trash' | 'arrowLeft' | 'mark' | 'edit'
-  | 'user' | 'users' | 'message' | 'send' | 'shield'
+  | 'user' | 'users' | 'message' | 'send' | 'shield' | 'store' | 'external'
 
 const ICONS: Record<IconName, ReactNode> = {
   home: <path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z" />,
@@ -129,6 +129,20 @@ const ICONS: Record<IconName, ReactNode> = {
   message: <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9.5a1.5 1.5 0 0 1-1.5 1.5H9l-4.5 3.5V16.5H5.5A1.5 1.5 0 0 1 4 15z" />,
   send: <path d="M3.5 11.5 20.5 4l-4.5 16-4.5-5.5-8-3zm9 3 8-10.5" />,
   shield: <path d="M12 3.5 5 6.5v5.5c0 4.5 3 7.6 7 9 4-1.4 7-4.5 7-9V6.5z" />,
+  store: (
+    <>
+      <path d="M4 9.5 5.5 4.5h13L20 9.5" />
+      <path d="M4 9.5a2.5 2.5 0 0 0 4 2 2.5 2.5 0 0 0 4 0 2.5 2.5 0 0 0 4 0 2.5 2.5 0 0 0 4-2" />
+      <path d="M5.5 12v7.5h13V12" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 5h5v5" />
+      <path d="M10 14 19 5" />
+      <path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+    </>
+  ),
   mark: <path d="M7 4h10v16l-5-3.6L7 20z" fill="currentColor" />
 }
 

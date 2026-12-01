@@ -14,8 +14,8 @@ const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  // vnstation-art: locally cached artwork; *.vndb.org: match thumbnails; *.supabase.co: profile media; steamstatic: Steam avatars.
-  "img-src 'self' data: blob: vnstation-art: https://*.vndb.org https://*.supabase.co https://avatars.steamstatic.com",
+  // vnstation-art: locally cached artwork; *.vndb.org: match/store thumbnails; *.dlsite.jp: DLsite covers; *.supabase.co: profile media; *.steamstatic.com: Steam covers & avatars.
+  "img-src 'self' data: blob: vnstation-art: https://*.vndb.org https://img.dlsite.jp https://*.dlsite.jp https://*.supabase.co https://*.steamstatic.com",
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",

@@ -47,6 +47,13 @@ export const IPC = {
     linkCatalogVndb: 'steam:link-catalog-vndb',
     cleanupUnavailable: 'steam:cleanup-unavailable'
   },
+  store: {
+    browse: 'store:browse',
+    getRecommendations: 'store:get-recommendations',
+    getOffersForVn: 'store:get-offers-for-vn',
+    lookupDlsiteWork: 'store:lookup-dlsite-work',
+    openStoreUrl: 'store:open-store-url'
+  },
   settings: {
     load: 'settings:load',
     save: 'settings:save'

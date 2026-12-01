@@ -1,4 +1,5 @@
 import { APP_CONFIG } from '@shared/app-config'
+import appLogo from '@renderer/assets/logo.png'
 import { cx } from '@renderer/lib/cx'
 import { isSpatialFocusActive } from '@renderer/lib/focus'
 import { Icon, type IconName } from '@renderer/components/ui/Icon'
@@ -13,6 +14,7 @@ interface RailItem {
 const MAIN_ITEMS: RailItem[] = [
   { name: 'home', label: 'Home', icon: 'home' },
   { name: 'library', label: 'My library', icon: 'library' },
+  { name: 'store', label: 'Store', icon: 'store' },
   { name: 'recent', label: 'Recently played', icon: 'recent' },
   { name: 'favorites', label: 'Favorites', icon: 'heart' },
   { name: 'collections', label: 'Collections', icon: 'collections' },
@@ -72,7 +74,14 @@ export function NavRail() {
   return (
     <nav className="rail" aria-label="Main" data-collapsed={collapsed} data-nav-scope="rail">
       <div className="rail__brand">
-        <Icon name="mark" size={26} className="rail__mark" />
+        <img
+          src={appLogo}
+          alt=""
+          className="rail__mark"
+          width={30}
+          height={30}
+          draggable={false}
+        />
         <span className="rail__name">{APP_CONFIG.name}</span>
       </div>
       <ul className="rail__list">{MAIN_ITEMS.map(renderItem)}</ul>

@@ -19,6 +19,7 @@ import { LibraryView } from '@renderer/views/LibraryView'
 import { MessagesView } from '@renderer/views/MessagesView'
 import { ProfileView } from '@renderer/views/ProfileView'
 import { SettingsView } from '@renderer/views/SettingsView'
+import { StoreView } from '@renderer/views/StoreView'
 import { HintBar } from './HintBar'
 import { NavRail } from './NavRail'
 import { TopBar } from './TopBar'
@@ -90,6 +91,8 @@ export function AppShell() {
         return <HomeView />
       case 'library':
         return <LibraryView scope="all" />
+      case 'store':
+        return <StoreView />
       case 'recent':
         return <LibraryView scope="recent" />
       case 'favorites':
@@ -111,7 +114,7 @@ export function AppShell() {
 
   return (
     <div className="shell" data-rail={navLayout === 'rail' ? (collapsed ? 'collapsed' : 'expanded') : undefined} data-nav={navLayout}>
-      <WaveBackground />
+      <WaveBackground paused={!isGameRoute} />
       <Backdrop
         game={backdropGame}
         drift={route.name === 'details'}

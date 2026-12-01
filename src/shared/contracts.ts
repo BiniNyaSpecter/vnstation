@@ -12,6 +12,7 @@ import type {
 import type { Collection, GameEntry, LaunchConfig, Preferences, UserFields } from './types'
 
 export type { SocialApi } from './social'
+export type { StoreApi } from './store'
 
 /**
  * The renderer talks to these interfaces only. In Electron they are backed by the

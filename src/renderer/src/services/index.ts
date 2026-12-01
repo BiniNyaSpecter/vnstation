@@ -1,4 +1,4 @@
-import type { GameLauncher, LibraryRepository, MetadataApi, PreferencesRepository, SocialApi, SteamApi } from '@shared/contracts'
+import type { GameLauncher, LibraryRepository, MetadataApi, PreferencesRepository, SocialApi, SteamApi, StoreApi } from '@shared/contracts'
 import { createSampleSnapshot } from '@shared/sampleLibrary'
 import { LocalStoragePreferences } from '@renderer/lib/prefs'
 import { bridge } from './bridge'
@@ -7,6 +7,7 @@ import { StubGameLauncher } from './stubGameLauncher'
 import { unavailableMetadata } from './unavailableMetadata'
 import { unavailableSocial } from './unavailableSocial'
 import { unavailableSteam } from './unavailableSteam'
+import { unavailableStore } from './unavailableStore'
 
 function createResilientSocialService(socialBridge: SocialApi): SocialApi {
   return {
@@ -61,6 +62,7 @@ export const services: {
   library: LibraryRepository
   metadata: MetadataApi
   steam: SteamApi
+  store: StoreApi
   social: SocialApi
   launcher: GameLauncher
   preferences: PreferencesRepository
@@ -69,6 +71,7 @@ export const services: {
       library: bridge.library,
       metadata: bridge.metadata,
       steam: bridge.steam,
+      store: bridge.store ?? unavailableStore,
       social: createResilientSocialService(bridge.social),
       launcher: bridge.launcher,
       preferences: bridge.settings
@@ -77,6 +80,7 @@ export const services: {
       library: new InMemoryLibraryRepository(createSampleSnapshot()),
       metadata: unavailableMetadata,
       steam: unavailableSteam,
+      store: unavailableStore,
       social: unavailableSocial,
       launcher: new StubGameLauncher(),
       preferences: new LocalStoragePreferences()

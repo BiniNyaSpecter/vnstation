@@ -18,9 +18,9 @@ const LAYERS = [
   { id: 'c', amplitude: 34, wavelength: 400, baselines: [130, 146, 162] }
 ] as const
 
-export function WaveBackground() {
+export function WaveBackground({ paused = false }: { paused?: boolean }) {
   return (
-    <div className="waves" aria-hidden="true">
+    <div className={paused ? 'waves waves--paused' : 'waves'} aria-hidden="true">
       <div className="waves__glow waves__glow--a" />
       <div className="waves__glow waves__glow--b" />
       {LAYERS.map((layer) => (

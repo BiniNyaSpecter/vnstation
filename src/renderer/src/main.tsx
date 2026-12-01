@@ -7,6 +7,7 @@ import './styles/game.css'
 import './styles/shell.css'
 import './styles/views.css'
 import './styles/social.css'
+import './styles/store.css'
 import { App } from './App'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
 

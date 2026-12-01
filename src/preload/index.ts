@@ -61,6 +61,13 @@ const api: VNStationApi = {
       call(IPC.steam.linkCatalogVndb, appId, externalId, options),
     cleanupUnavailable: () => call(IPC.steam.cleanupUnavailable)
   },
+  store: {
+    browse: (query) => call(IPC.store.browse, query),
+    getRecommendations: (options) => call(IPC.store.getRecommendations, options),
+    getOffersForVn: (vndbId, options) => call(IPC.store.getOffersForVn, vndbId, options),
+    lookupDlsiteWork: (workId, options) => call(IPC.store.lookupDlsiteWork, workId, options),
+    openStoreUrl: (url) => call(IPC.store.openStoreUrl, url)
+  },
   social: {
     getState: () => call(IPC.social.getState),
     register: (input) => call(IPC.social.register, input),

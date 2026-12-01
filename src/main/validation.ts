@@ -10,6 +10,7 @@ import type {
   SendMessageInput,
   SupabaseConfigInput
 } from '@shared/social'
+import { STORE_BY_ID, type StoreBrowseMode, type StoreBrowseQuery, type StoreId } from '@shared/store'
 import type { ClassificationOverride, SteamConnectInput, SteamSyncOptions } from '@shared/steam'
 import type { UserFields } from '@shared/types'
 import { UserFacingError } from './errors'
@@ -327,4 +328,57 @@ export function parseSupabaseConfigInput(value: unknown): SupabaseConfigInput {
     anonKey: text(value.anonKey ?? '', LIMITS.url, 'Supabase anon key'),
     enabled: value.enabled
   }
+}
+
+const VALID_STORE_MODES = new Set<StoreBrowseMode>(['trending', 'top-rated', 'new-releases', 'search'])
+
+export function parseStoreBrowseQuery(value: unknown): StoreBrowseQuery {
+  if (!isRecord(value) || typeof value.allowAdult !== 'boolean') return invalid('store query')
+  const mode = typeof value.mode === 'string' && VALID_STORE_MODES.has(value.mode as StoreBrowseMode)
+    ? (value.mode as StoreBrowseMode)
+    : invalid('store browse mode')
+  const query = value.query !== undefined ? text(value.query, 200, 'store search query') : undefined
+  let storeFilter: StoreId | 'all' = 'all'
+  if (value.storeFilter !== undefined && value.storeFilter !== 'all') {
+    if (typeof value.storeFilter !== 'string' || !(value.storeFilter in STORE_BY_ID)) {
+      return invalid('store filter')
+    }
+    storeFilter = value.storeFilter as StoreId
+  }
+  const page =
+    value.page !== undefined
+      ? Number.isInteger(Number(value.page)) && Number(value.page) >= 1
+        ? Math.min(Number(value.page), 50)
+        : invalid('store page')
+      : 1
+  const limit =
+    value.limit !== undefined
+      ? Number.isInteger(Number(value.limit))
+        ? Math.min(Math.max(Number(value.limit), 1), 60)
+        : invalid('store result limit')
+      : undefined
+  return { mode, query, storeFilter, allowAdult: value.allowAdult, page, limit }
+}
+
+export function parseStoreRecommendationOptions(value: unknown): { allowAdult: boolean; limit?: number } {
+  if (!isRecord(value) || typeof value.allowAdult !== 'boolean') return invalid('store recommendation options')
+  const limit =
+    value.limit !== undefined
+      ? Number.isInteger(Number(value.limit))
+        ? Math.min(Math.max(Number(value.limit), 1), 10)
+        : invalid('recommendation limit')
+      : undefined
+  return { allowAdult: value.allowAdult, limit }
+}
+
+export function parseDlsiteWorkId(value: unknown): string {
+  const raw = text(value, 200, 'DLsite work ID')
+  if (!raw) return invalid('DLsite work ID')
+  return raw
+}
+
+export function parseStoreUrl(value: unknown): string {
+  const raw = text(value, LIMITS.url, 'store link')
+  if (!raw) return invalid('store link')
+  return raw
 }

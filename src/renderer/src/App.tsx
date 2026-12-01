@@ -185,7 +185,7 @@ function useGamepadNavigation(): void {
 
       if (!hasAnyPad) {
         if (state.gamepadName !== null) state.setInputState({ gamepadName: null })
-        checkTimeout = window.setTimeout(schedule, 250)
+        // Stop polling until a controller actually connects (gamepadconnected) or window regains focus.
         return
       }
 

@@ -1,4 +1,4 @@
-import type { GameLauncher, LibraryRepository, MetadataApi, PreferencesRepository, SocialApi, SteamApi } from './contracts'
+import type { GameLauncher, LibraryRepository, MetadataApi, PreferencesRepository, SocialApi, SteamApi, StoreApi } from './contracts'
 
 /** The only API surface the renderer can reach (exposed as `window.vnstation`). */
 
@@ -58,6 +58,7 @@ export interface VNStationApi {
   library: LibraryRepository
   metadata: MetadataApi
   steam: SteamApi
+  store: StoreApi
   social: SocialApi
   settings: PreferencesRepository
   launcher: GameLauncher

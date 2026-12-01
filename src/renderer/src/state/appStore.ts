@@ -16,6 +16,7 @@ import { services } from '@renderer/services'
 export type Route =
   | { name: 'home' }
   | { name: 'library' }
+  | { name: 'store' }
   | { name: 'recent' }
   | { name: 'favorites' }
   | { name: 'collections'; collectionId: string | null }
@@ -143,6 +144,7 @@ const HOME: Route = { name: 'home' }
 const CATEGORY_ROUTES: readonly Route[] = [
   { name: 'home' },
   { name: 'library' },
+  { name: 'store' },
   { name: 'recent' },
   { name: 'favorites' },
   { name: 'collections', collectionId: null },

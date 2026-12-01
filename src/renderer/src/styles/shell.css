@@ -67,7 +67,12 @@
 
 .rail__mark {
   flex: none;
-  color: var(--accent);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .rail__name {
@@ -202,7 +207,12 @@
 
 .topbar__mark {
   flex: none;
-  color: var(--accent);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .topbar__cluster {
@@ -403,6 +413,13 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  contain: strict;
+}
+
+.waves--paused .waves__glow,
+.waves--paused .waves__layer {
+  animation-play-state: paused;
+  will-change: auto;
 }
 
 .waves__glow {

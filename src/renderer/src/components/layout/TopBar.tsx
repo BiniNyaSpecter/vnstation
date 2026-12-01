@@ -1,10 +1,27 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
+import { APP_CONFIG } from '@shared/app-config'
+import appLogo from '@renderer/assets/logo.png'
 import { formatClock } from '@renderer/lib/format'
 import { cx } from '@renderer/lib/cx'
 import { Button, IconButton } from '@renderer/components/ui/Button'
 import { Icon } from '@renderer/components/ui/Icon'
 import { useAppStore } from '@renderer/state/appStore'
 import { TopNav } from './TopNav'
+
+const TopBarClock = memo(function TopBarClock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setNow(new Date())
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return (
+    <time className="clock" dateTime={now.toISOString()}>
+      {formatClock(now)}
+    </time>
+  )
+})
 
 export function TopBar() {
   const navLayout = useAppStore((state) => state.prefs.navLayout)
@@ -15,18 +32,16 @@ export function TopBar() {
   const setSearch = useAppStore((state) => state.setSearch)
   const openDialog = useAppStore((state) => state.openDialog)
   const showingSamples = useAppStore((state) => state.games.some((game) => game.isSample))
-  const [now, setNow] = useState(() => new Date())
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [scrolledDown, setScrolledDown] = useState(false)
+  const scrolledRef = useRef(false)
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 15_000)
     const onOnline = (): void => setOnline(true)
     const onOffline = (): void => setOnline(false)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     return () => {
-      window.clearInterval(timer)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
     }
@@ -34,11 +49,18 @@ export function TopBar() {
 
   useEffect(() => {
     if (route.name === 'messages') {
-      setScrolledDown(false)
+      if (scrolledRef.current) {
+        scrolledRef.current = false
+        setScrolledDown(false)
+      }
       return
     }
     const scroller = document.querySelector<HTMLElement>('[data-scroll-y]')
-    setScrolledDown((scroller?.scrollTop ?? 0) > 12)
+    const next = (scroller?.scrollTop ?? 0) > 12
+    if (scrolledRef.current !== next) {
+      scrolledRef.current = next
+      setScrolledDown(next)
+    }
   }, [route])
 
   useEffect(() => {
@@ -46,7 +68,11 @@ export function TopBar() {
       const target = event.target
       if (!(target instanceof HTMLElement) || !target.hasAttribute('data-scroll-y')) return
       if (target.closest('.messenger')) return
-      setScrolledDown(target.scrollTop > 12)
+      const next = target.scrollTop > 12
+      if (scrolledRef.current !== next) {
+        scrolledRef.current = next
+        setScrolledDown(next)
+      }
     }
     window.addEventListener('scroll', onScroll, { capture: true, passive: true })
     return () => window.removeEventListener('scroll', onScroll, { capture: true })
@@ -56,7 +82,14 @@ export function TopBar() {
     <header className={cx('topbar', scrolledDown && 'topbar--hidden')}>
       {navLayout === 'top' && (
         <>
-          <Icon name="mark" size={26} className="topbar__mark" />
+          <img
+            src={appLogo}
+            alt={APP_CONFIG.name}
+            className="topbar__mark"
+            width={30}
+            height={30}
+            draggable={false}
+          />
           <TopNav />
         </>
       )}
@@ -94,9 +127,7 @@ export function TopBar() {
             onClick={() => navigate({ name: 'settings' })}
           />
         )}
-        <time className="clock" dateTime={now.toISOString()}>
-          {formatClock(now)}
-        </time>
+        <TopBarClock />
       </div>
     </header>
   )
