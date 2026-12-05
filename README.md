@@ -73,14 +73,14 @@ It connects to your existing visual novels and launches the original executables
 
 ## Getting Started
 
-### Windows Public Beta Executables
+### Windows Executables
 
 Download the latest release from the [Releases](https://github.com/BiniNyaSpecter/vnstation/releases) page:
-- **Installer:** `VNStation-Setup-1.2.0-beta.1.exe`
-- **Portable Unpacked:** `VNStation-1.2.0-beta.1-win-x64.zip`
+- **Installer:** `VNStation-Setup-1.3.0.exe`
+- **Portable Unpacked:** `VNStation-1.3.0-win-x64.zip`
 
 > [!NOTE]
-> Since this is a community Public Beta build, Windows SmartScreen may present an untrusted publisher dialog. Click **More info** → **Run anyway**.
+> Since this is an unsigned community build, Windows SmartScreen may present an untrusted publisher dialog. Click **More info** → **Run anyway**.
 
 ---
 
