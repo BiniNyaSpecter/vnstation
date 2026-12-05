@@ -25,6 +25,7 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  const descId = useId()
 
   useEffect(() => {
     const dialog = ref.current
@@ -41,6 +42,7 @@ export function Dialog({
       ref={ref}
       className={wide ? 'dialog dialog--wide' : 'dialog'}
       aria-labelledby={titleId}
+      aria-describedby={description ? descId : undefined}
       onClose={onClose}
       onClick={(event) => {
         // Clicks on the backdrop land on the <dialog> element itself.
@@ -53,7 +55,7 @@ export function Dialog({
             <header className="dialog__head">
               <div>
                 <h2 id={titleId} className="dialog__title">{title}</h2>
-                {description && <p className="dialog__description">{description}</p>}
+                {description && <p id={descId} className="dialog__description">{description}</p>}
               </div>
               <IconButton icon="close" label="Close" nav={false} onClick={onClose} />
             </header>

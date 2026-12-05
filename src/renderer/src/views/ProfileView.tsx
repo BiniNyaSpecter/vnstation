@@ -186,6 +186,9 @@ export function ProfileView({ userId }: { userId?: string | null }) {
 
   const themeDef = PROFILE_THEMES[profileView.customization.theme] ?? PROFILE_THEMES['midnight-console']
   const safeBanner = sanitizeSafeImageUrl(profileView.customization.backgroundUrl)
+  const safeAccentColor = /^#[0-9a-fA-F]{6}$/.test(profileView.customization.accentColor ?? '')
+    ? profileView.customization.accentColor
+    : themeDef.defaultAccent
 
   const handleCopyCode = async () => {
     const code = profileView.friendCode ?? selfProfile.friendCode
@@ -743,7 +746,7 @@ export function ProfileView({ userId }: { userId?: string | null }) {
           )}
           style={
             {
-              '--profile-accent': profileView.customization.accentColor || themeDef.defaultAccent,
+              '--profile-accent': safeAccentColor,
               '--profile-surface': themeDef.surfaceBg,
               '--profile-surface-rgb': themeDef.surfaceRgb,
               '--profile-card': themeDef.cardBg,
@@ -762,6 +765,7 @@ export function ProfileView({ userId }: { userId?: string | null }) {
                   className="myspace-banner__img"
                   loading="eager"
                   decoding="async"
+                  referrerPolicy="no-referrer"
                   onError={(e) => {
                     (e.currentTarget as HTMLElement).style.display = 'none'
                   }}
@@ -955,6 +959,7 @@ export function ProfileView({ userId }: { userId?: string | null }) {
                             src={artUrl}
                             alt=""
                             className="myspace-spotlight__art"
+                            referrerPolicy="no-referrer"
                             onError={(e) => {
                               (e.currentTarget.parentElement as HTMLElement)?.style.setProperty('display', 'none')
                             }}

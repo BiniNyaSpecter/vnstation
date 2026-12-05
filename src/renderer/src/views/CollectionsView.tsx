@@ -24,7 +24,20 @@ export function CollectionsView({ collectionId }: { collectionId: string | null 
             <h1 className="lib__title">Collections</h1>
             <span className="lib__count">{collections.length}</span>
           </div>
-          <Button icon="plus" onClick={() => openDialog({ type: 'collection-form', collectionId: null })}>New collection</Button>
+          <div className="lib__controls">
+            {visible.length > 0 && (
+              <Button
+                variant="ghost"
+                icon="collections"
+                onClick={() => openDialog({ type: 'collection-games', collectionId: null })}
+              >
+                Add games
+              </Button>
+            )}
+            <Button icon="plus" onClick={() => openDialog({ type: 'collection-form', collectionId: null })}>
+              New collection
+            </Button>
+          </div>
         </header>
         {collections.length === 0 ? (
           <EmptyState

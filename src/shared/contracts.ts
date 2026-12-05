@@ -13,6 +13,7 @@ import type { Collection, GameEntry, LaunchConfig, Preferences, UserFields } fro
 
 export type { SocialApi } from './social'
 export type { StoreApi } from './store'
+export type { UpdaterApi } from './updater'
 
 /**
  * The renderer talks to these interfaces only. In Electron they are backed by the
@@ -61,6 +62,8 @@ export interface LibraryRepository {
   deleteCollection(id: string): Promise<void>
   /** Makes `collectionIds` the complete set of collections the game belongs to. */
   setGameCollections(gameId: string, collectionIds: string[]): Promise<void>
+  /** Bulk-sets `gameIds` as the complete set of games belonging to `collectionId`. */
+  setCollectionGames(collectionId: string, gameIds: string[]): Promise<void>
   /** Checks, in the main process, whether the saved paths still exist. */
   verifyGame(id: string): Promise<VerifyResult>
   /** Development preview data. Idempotent. */

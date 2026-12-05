@@ -7,7 +7,6 @@ const ITEMS: Array<{ name: Route['name']; label: string }> = [
   { name: 'home', label: 'Home' },
   { name: 'library', label: 'Library' },
   { name: 'store', label: 'Store' },
-  { name: 'recent', label: 'Recent' },
   { name: 'favorites', label: 'Favorites' },
   { name: 'collections', label: 'Collections' },
   { name: 'friends', label: 'Friends' },
@@ -56,11 +55,8 @@ export function TopNav() {
             className={cx('topnav__item', active === item.name && 'is-active')}
             data-nav=""
             aria-current={active === item.name ? 'page' : undefined}
-            onFocus={(event) => {
-              if (
-                (isSpatialFocusActive() || event.currentTarget.matches(':focus-visible')) &&
-                (active !== item.name || history.length > 1)
-              ) {
+            onFocus={() => {
+              if (isSpatialFocusActive() && (active !== item.name || history.length > 1)) {
                 navigate(routeFor(item.name))
               }
             }}

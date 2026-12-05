@@ -21,6 +21,7 @@ export const IPC = {
     updateCollection: 'library:update-collection',
     deleteCollection: 'library:delete-collection',
     setGameCollections: 'library:set-game-collections',
+    setCollectionGames: 'library:set-collection-games',
     verifyGame: 'library:verify-game',
     addSampleGames: 'library:add-sample-games',
     removeSampleGames: 'library:remove-sample-games'
@@ -57,6 +58,16 @@ export const IPC = {
   settings: {
     load: 'settings:load',
     save: 'settings:save'
+  },
+  updater: {
+    getState: 'updater:get-state',
+    checkForUpdates: 'updater:check',
+    downloadUpdate: 'updater:download',
+    cancelDownload: 'updater:cancel',
+    installUpdate: 'updater:install',
+    openReleasePage: 'updater:open-release-page',
+    /** Main to renderer only: live download progress & status updates. */
+    events: 'updater:event'
   },
   launcher: {
     launch: 'launcher:launch',

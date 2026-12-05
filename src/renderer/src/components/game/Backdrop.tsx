@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { Game } from '@shared/types'
 import { cx } from '@renderer/lib/cx'
+import { clearDecodedImages, preloadImage } from '@renderer/lib/imageCache'
 import { reducedMotion } from '@renderer/lib/motion'
+
+export { clearDecodedImages, preloadImage }
 
 type BackdropGame = Pick<Game, 'backgroundUrl' | 'backgroundFallbackUrl'>
 
@@ -10,33 +13,6 @@ interface Layer {
   src: string
   /** Fixed when the layer is created, so a layer never changes class (and jumps) mid-fade. */
   enter: boolean
-}
-
-/**
- * Keeps decoded HTMLImageElement instances pinned in memory so Blink never evicts
- * their decoded bitmap textures when switching tabs or when the window is occluded
- * (Alt+Tab) and restored.
- */
-const decodedImages = new Map<string, HTMLImageElement>()
-const DECODED_LIMIT = 36
-
-export function preloadImage(src: string): Promise<boolean> {
-  if (!src) return Promise.resolve(false)
-  if (decodedImages.has(src)) return Promise.resolve(true)
-  const image = new Image()
-  image.decoding = 'async'
-  image.src = src
-  return image.decode().then(
-    () => {
-      if (decodedImages.size >= DECODED_LIMIT) {
-        const oldest = decodedImages.keys().next().value
-        if (oldest !== undefined) decodedImages.delete(oldest)
-      }
-      decodedImages.set(src, image)
-      return true
-    },
-    () => false
-  )
 }
 
 /**

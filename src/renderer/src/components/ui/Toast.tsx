@@ -4,17 +4,19 @@ import { Icon } from './Icon'
 
 export function ToastHost({ insideDialog = false }: { insideDialog?: boolean }) {
   const toast = useAppStore((state) => state.toast)
-  const dialogOpen = useAppStore((state) => state.dialog !== null)
+  const storeDialogOpen = useAppStore((state) => state.dialog !== null)
   const dismiss = useAppStore((state) => state.dismissToast)
+  const anyDialogOpen =
+    storeDialogOpen || (typeof document !== 'undefined' && Boolean(document.querySelector('dialog[open]')))
 
   useEffect(() => {
     if (!toast) return
-    if (dialogOpen && !insideDialog) return
+    if (anyDialogOpen && !insideDialog) return
     const timer = window.setTimeout(() => dismiss(toast.id), 5000)
     return () => window.clearTimeout(timer)
-  }, [toast, dismiss, dialogOpen, insideDialog])
+  }, [toast, dismiss, anyDialogOpen, insideDialog])
 
-  if (dialogOpen && !insideDialog) return null
+  if (anyDialogOpen && !insideDialog) return null
 
   return (
     <div

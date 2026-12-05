@@ -19,6 +19,8 @@ const PRODUCTION_CSP = [
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
   "base-uri 'none'",
   "form-action 'none'"
 ].join('; ')

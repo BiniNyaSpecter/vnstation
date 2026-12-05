@@ -3,6 +3,7 @@ import { IPC, type IpcResult } from '@shared/ipc'
 import type { VNStationApi } from '@shared/api'
 import type { LauncherEvent } from '@shared/launcher'
 import type { SocialEvent } from '@shared/social'
+import type { UpdateState } from '@shared/updater'
 
 /** Calls one allowlisted channel and unwraps the envelope, turning failures into plain Errors. */
 async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -33,6 +34,7 @@ const api: VNStationApi = {
     updateCollection: (id, input) => call(IPC.library.updateCollection, id, input),
     deleteCollection: (id) => call(IPC.library.deleteCollection, id),
     setGameCollections: (gameId, collectionIds) => call(IPC.library.setGameCollections, gameId, collectionIds),
+    setCollectionGames: (collectionId, gameIds) => call(IPC.library.setCollectionGames, collectionId, gameIds),
     verifyGame: (id) => call(IPC.library.verifyGame, id),
     addSampleGames: () => call(IPC.library.addSampleGames),
     removeSampleGames: () => call(IPC.library.removeSampleGames)
@@ -104,6 +106,21 @@ const api: VNStationApi = {
   settings: {
     load: () => call(IPC.settings.load),
     save: (prefs) => call(IPC.settings.save, prefs)
+  },
+  updater: {
+    getState: () => call(IPC.updater.getState),
+    checkForUpdates: (options) => call(IPC.updater.checkForUpdates, options),
+    downloadUpdate: () => call(IPC.updater.downloadUpdate),
+    cancelDownload: () => call(IPC.updater.cancelDownload),
+    installUpdate: () => call(IPC.updater.installUpdate),
+    openReleasePage: (url) => call(IPC.updater.openReleasePage, url),
+    subscribe: (listener) => {
+      const handler = (_event: IpcRendererEvent, payload: UpdateState): void => listener(payload)
+      ipcRenderer.on(IPC.updater.events, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.updater.events, handler)
+      }
+    }
   },
   launcher: {
     launch: (gameId, options) => call(IPC.launcher.launch, gameId, options),

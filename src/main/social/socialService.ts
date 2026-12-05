@@ -521,7 +521,9 @@ export class SocialService implements SocialApi {
     const nextUserId = session?.userId ?? null
     if (prevUserId !== nextUserId) {
       this.cloudSyncInFlight = null
+      this.refreshInFlight = null
       this.lastSyncedOwnProfileSignature = null
+      this.lastProfilesSyncedAt = null
       this.syncedCloudConversations.clear()
       this.lastConvSyncAt.clear()
       this.convSyncInFlight.clear()
@@ -790,11 +792,8 @@ export class SocialService implements SocialApi {
             if (msg.includes('expired') || msg.includes('invalid') || msg.includes('sign in')) {
               const latest = this.activeSession
               if (latest && latest.userId === session.userId) {
-                this.saveActiveSession({
-                  ...latest,
-                  accessToken: undefined,
-                  refreshToken: undefined
-                })
+                this.saveActiveSession(null)
+                this.emit({ type: 'state-changed' })
               }
             }
             return null
@@ -1095,10 +1094,10 @@ export class SocialService implements SocialApi {
         }
       }
 
-      // Fast path: incremental single-roundtrip PostgreSQL snapshot RPC v2 (falls back to v1 in mocks)
-      let snapshot = await client
+      // Single-roundtrip incremental PostgreSQL snapshot RPC with profiles watermark
+      const snapshot = await client
         .rpc<Record<string, unknown>>(
-          'pull_social_snapshot_v2',
+          'pull_social_snapshot',
           {
             p_user_id: userId,
             p_messages_since: messagesSince,
@@ -1108,27 +1107,6 @@ export class SocialService implements SocialApi {
           token
         )
         .catch(() => null)
-
-      if (
-        !(
-          snapshot !== null &&
-          typeof snapshot === 'object' &&
-          !Array.isArray(snapshot) &&
-          snapshot.ok === true
-        )
-      ) {
-        snapshot = await client
-          .rpc<Record<string, unknown>>(
-            'pull_social_snapshot',
-            {
-              p_user_id: userId,
-              p_messages_since: messagesSince,
-              p_per_conversation_limit: 60
-            },
-            token
-          )
-          .catch(() => null)
-      }
 
       const validSnapshot =
         snapshot !== null &&
@@ -1612,7 +1590,7 @@ export class SocialService implements SocialApi {
       await client
         .rest('conversation_participants?on_conflict=conversation_id,user_id', token, {
           method: 'POST',
-          prefer: 'resolution=merge-duplicates',
+          prefer: 'resolution=ignore-duplicates',
           body: [
             { conversation_id: canonicalId, user_id: pairLow },
             { conversation_id: canonicalId, user_id: pairHigh }
@@ -1754,14 +1732,11 @@ export class SocialService implements SocialApi {
 
     if (backendCfg.enabled && backendCfg.url && backendCfg.anonKey) {
       const client = new SupabaseRestClient(backendCfg.url, backendCfg.anonKey, this.fetcher)
-      // Check remote username availability first
-      const remoteUsername = await client
-        .rest<Array<Record<string, unknown>>>(
-          `profiles?username=ilike.${encodeURIComponent(username)}&select=user_id`,
-          backendCfg.anonKey
-        )
+      // Check remote username availability via dedicated SECURITY DEFINER RPC (safe under locked RLS)
+      const available = await client
+        .rpc<boolean>('is_username_available', { p_username: username }, backendCfg.anonKey)
         .catch(() => null)
-      if (Array.isArray(remoteUsername) && remoteUsername.length > 0) {
+      if (available === false) {
         throw new Error(`The username “@${username}” is already taken.`)
       }
 
@@ -1967,6 +1942,23 @@ export class SocialService implements SocialApi {
         verifiedAccessToken = verifiedSession.accessToken
       }
 
+      // Ensure the verified recovery JWT belongs to the email being reset
+      try {
+        const parts = verifiedAccessToken.split('.')
+        if (parts.length === 3) {
+          const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+            email?: unknown
+          }
+          if (typeof claims.email === 'string' && claims.email.trim().toLowerCase() !== cleanEmail) {
+            throw new Error('The recovery token does not match that email address.')
+          }
+        }
+      } catch (claimErr) {
+        if (claimErr instanceof Error && claimErr.message.includes('does not match')) {
+          throw claimErr
+        }
+      }
+
       await client.updateUserPassword(verifiedAccessToken, newPassword)
 
       if (registry[cleanEmail]) {
@@ -1991,10 +1983,10 @@ export class SocialService implements SocialApi {
     }
     const localProfile = this.loadProfileById(entry.userId)
     if (
-      localProfile &&
-      localProfile.username.toLowerCase() !== cleanVerification.toLowerCase() &&
-      localProfile.friendCode.toUpperCase() !== normalizeFriendCode(cleanVerification) &&
-      localProfile.displayName.toLowerCase() !== cleanVerification.toLowerCase()
+      !localProfile ||
+      (localProfile.username.toLowerCase() !== cleanVerification.toLowerCase() &&
+        localProfile.friendCode.toUpperCase() !== normalizeFriendCode(cleanVerification) &&
+        localProfile.displayName.toLowerCase() !== cleanVerification.toLowerCase())
     ) {
       throw new Error('The username or Friend Code did not match that email account.')
     }
@@ -2180,12 +2172,24 @@ export class SocialService implements SocialApi {
       const variants = buildAmbiguousFriendCodeVariants(code)
       for (const candidate of variants) {
         try {
-          const remote = await client.rest<Array<Record<string, unknown>>>(
-            `profiles?friend_code=eq.${encodeURIComponent(candidate.toUpperCase())}&select=*`,
-            token
-          )
-          if (Array.isArray(remote) && remote.length > 0) {
-            const p = remote[0]
+          // Primary path: scoped SECURITY DEFINER RPC (works with locked-down profiles_select RLS)
+          let p: Record<string, unknown> | null = await client
+            .rpc<Record<string, unknown> | null>(
+              'lookup_profile_by_friend_code',
+              { p_code: candidate.toUpperCase() },
+              token
+            )
+            .catch(() => null)
+          if (!p || typeof p !== 'object' || !p.user_id) {
+            const remote = await client
+              .rest<Array<Record<string, unknown>>>(
+                `profiles?friend_code=eq.${encodeURIComponent(candidate.toUpperCase())}&select=*`,
+                token
+              )
+              .catch(() => null)
+            p = Array.isArray(remote) && remote.length > 0 ? remote[0] : null
+          }
+          if (p && typeof p === 'object' && p.user_id) {
             this.upsertRemoteProfileRowToLocal(p)
             matchedCode = normalizeFriendCode(String(p.friend_code || candidate))
 

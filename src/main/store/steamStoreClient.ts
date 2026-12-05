@@ -18,7 +18,10 @@ const HTML_ENTITIES: Record<string, string> = {
 function decodeHtml(raw: string): string {
   return raw
     .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/g, (m) => HTML_ENTITIES[m] ?? m)
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const cp = Number(dec)
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
+    })
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -64,11 +67,12 @@ export function parseSteamSearchHtml(
   const items: Array<StoreCatalogItem & { steamAppId: string }> = []
   const seen = new Set<string>()
 
-  const rowRegex = /<a\b[^>]*class="[^"]*search_result_row[^"]*"[^>]*>[\s\S]*?<\/a>/gi
-  let match: RegExpExecArray | null
-
-  while ((match = rowRegex.exec(html)) !== null) {
-    const block = match[0]
+  // Split on `<a ` boundaries to avoid polynomial regex backtracking on malformed HTML
+  const segments = html.split(/(?=<a\b)/i)
+  for (const seg of segments) {
+    const closeIdx = seg.indexOf('</a>')
+    const block = closeIdx !== -1 ? seg.slice(0, closeIdx + 4) : seg
+    if (!/class="[^"]*search_result_row[^"]*"/i.test(block)) continue
     const appIdMatch = /data-ds-appid="(\d{1,10})"/i.exec(block)
     const appId = appIdMatch?.[1]
     if (!appId || seen.has(appId)) continue
@@ -103,7 +107,14 @@ export function parseSteamSearchHtml(
     let price: StorePrice | null = null
     const formatted = finalPriceMatch ? decodeHtml(finalPriceMatch[1]) : null
     if (formatted) {
-      const current = finalCentsMatch ? Number(finalCentsMatch[1]) / 100 : formatted.toLowerCase().includes('free') ? 0 : 0
+      const parsedFormatted = Number(formatted.replace(/[^0-9.]/g, ''))
+      const current = finalCentsMatch
+        ? Number(finalCentsMatch[1]) / 100
+        : formatted.toLowerCase().includes('free')
+          ? 0
+          : Number.isFinite(parsedFormatted)
+            ? parsedFormatted
+            : 0
       const discountPercent = discPctMatch ? Number(discPctMatch[1]) : 0
       const originalFormatted = origPriceMatch ? decodeHtml(origPriceMatch[1]) : null
       const onSale = discountPercent > 0
@@ -225,7 +236,6 @@ export class SteamStoreClient {
               }, 5_000)
             })
           ])
-      if (timer) clearTimeout(timer)
       if (!res.ok) return { items: [], totalCount: 0 }
 
       const json = (await res.json().catch(() => null)) as {
@@ -244,8 +254,9 @@ export class SteamStoreClient {
       this.cache.set(cacheKey, result)
       return result
     } catch {
-      if (timer) clearTimeout(timer)
       return { items: [], totalCount: 0 }
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 }

@@ -33,6 +33,12 @@ export function hardenWebContents(contents: WebContents, isTrustedUrl: UrlGuard)
   contents.on('will-navigate', (event, url) => {
     if (!isTrustedUrl(url)) event.preventDefault()
   })
+  contents.on('will-redirect', (event, url) => {
+    if (!isTrustedUrl(url)) event.preventDefault()
+  })
+  contents.on('will-frame-navigate', (event) => {
+    if (!isTrustedUrl(event.url)) event.preventDefault()
+  })
   contents.on('will-attach-webview', (event) => event.preventDefault())
   // Deny every permission (camera, microphone, notifications...) except writing to the clipboard.
   const allowed = (permission: string): boolean => permission === 'clipboard-sanitized-write'

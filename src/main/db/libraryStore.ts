@@ -418,6 +418,68 @@ export class LibraryStore implements LibraryRepository {
     })
   }
 
+  async setCollectionGames(collectionId: string, gameIds: string[]): Promise<void> {
+    this.db.transaction(() => {
+      const col = this.db.get<{ id: string }>('SELECT id FROM collections WHERE id = ?', collectionId)
+      if (!col) throw new UserFacingError('That collection no longer exists.')
+
+      const ids = [...new Set(gameIds)]
+      if (ids.length === 0) {
+        this.db.run('DELETE FROM collection_games WHERE collection_id = ?', collectionId)
+        return
+      }
+
+      // Use json_each(?) with a single bound parameter so arbitrarily large lists never hit
+      // SQLITE_MAX_VARIABLE_NUMBER or thrash the prepared-statement cache.
+      const jsonIds = JSON.stringify(ids)
+      const found = this.db.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM games WHERE id IN (SELECT value FROM json_each(?))',
+        jsonIds
+      )
+      if (Number(found?.n) !== ids.length) {
+        throw new UserFacingError('One of those games is no longer in your library.')
+      }
+
+      this.db.run(
+        'DELETE FROM collection_games WHERE collection_id = ? AND game_id NOT IN (SELECT value FROM json_each(?))',
+        collectionId,
+        jsonIds
+      )
+
+      const addedAt = this.now().toISOString()
+      for (let i = 0; i < ids.length; i++) {
+        this.db.run(
+          `INSERT INTO collection_games (collection_id, game_id, position, added_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT (collection_id, game_id) DO UPDATE SET position = excluded.position`,
+          collectionId,
+          ids[i],
+          i + 1,
+          addedAt
+        )
+      }
+    })
+  }
+
+  /** Fast indexed lookup for the system tray "Recently Played" submenu (avoids full snapshot scan). */
+  getRecentPlayedTitles(limit = 5): Array<{ id: string; title: string }> {
+    const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 20)
+    const rows = this.db.all<{ id: string; user_title: string | null; provider_title: string | null }>(
+      `SELECT g.id, u.title AS user_title, p.title AS provider_title
+         FROM games g
+         LEFT JOIN game_user_fields u ON u.game_id = g.id
+         LEFT JOIN game_provider_metadata p ON p.game_id = g.id
+        WHERE g.is_sample = 0 AND g.last_played_at IS NOT NULL
+        ORDER BY g.last_played_at DESC
+        LIMIT ?`,
+      safeLimit
+    )
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.user_title || row.provider_title || 'Visual Novel'
+    }))
+  }
+
   private translateCollectionError(error: unknown): unknown {
     return isUniqueViolation(error) ? new UserFacingError('A collection with that name already exists.') : error
   }

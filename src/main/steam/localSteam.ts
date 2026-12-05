@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { UserFacingError } from '../errors'
-import { pathExists } from '../executables'
+import { isUnsafeNetworkOrDevicePath, pathExists } from '../executables'
 import { parseAppManifestAcf, parseLibraryFoldersVdf } from './vdf'
 
 /** Built-in Steam tools/redistributables that are never user games. */
@@ -72,6 +72,7 @@ export async function scanLocalSteamInstallation(steamRootPath: string): Promise
     try {
       const vdfContent = await readFile(vdfPath, 'utf8')
       for (const libRoot of parseLibraryFoldersVdf(vdfContent)) {
+        if (!libRoot || isUnsafeNetworkOrDevicePath(libRoot)) continue
         const candidateSteamApps = join(libRoot, 'steamapps')
         if (await pathExists(candidateSteamApps, 'directory')) {
           librarySteamAppsDirs.add(resolve(candidateSteamApps))
@@ -93,8 +94,18 @@ export async function scanLocalSteamInstallation(steamRootPath: string): Promise
         const parsed = parseAppManifestAcf(text)
         if (!parsed || IGNORED_STEAM_APP_IDS.has(parsed.appId)) continue
 
-        const commonDir = parsed.installDir ? join(steamAppsDir, 'common', parsed.installDir) : null
-        const installDir = commonDir && (await pathExists(commonDir, 'directory')) ? resolve(commonDir) : null
+        const commonRoot = resolve(steamAppsDir, 'common')
+        let installDir: string | null = null
+        if (parsed.installDir && !isUnsafeNetworkOrDevicePath(parsed.installDir)) {
+          const candidateDir = resolve(commonRoot, parsed.installDir)
+          const rel =
+            process.platform === 'win32'
+              ? relative(commonRoot.toLowerCase(), candidateDir.toLowerCase())
+              : relative(commonRoot, candidateDir)
+          if (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && (await pathExists(candidateDir, 'directory'))) {
+            installDir = candidateDir
+          }
+        }
 
         byAppId.set(parsed.appId, {
           steamAppId: parsed.appId,

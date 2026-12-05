@@ -116,8 +116,8 @@ function DetailsContent({ game }: { game: Game }) {
             aria-selected={activeTab === 'overview'}
             className={cx('details__tab', activeTab === 'overview' && 'is-active')}
             data-nav=""
-            onFocus={(event) => {
-              if ((isSpatialFocusActive() || event.currentTarget.matches(':focus-visible')) && activeTab !== 'overview') {
+            onFocus={() => {
+              if (isSpatialFocusActive() && activeTab !== 'overview') {
                 setActiveTab('overview')
               }
             }}
@@ -134,8 +134,8 @@ function DetailsContent({ game }: { game: Game }) {
             aria-selected={activeTab === 'characters'}
             className={cx('details__tab', activeTab === 'characters' && 'is-active')}
             data-nav=""
-            onFocus={(event) => {
-              if ((isSpatialFocusActive() || event.currentTarget.matches(':focus-visible')) && activeTab !== 'characters') {
+            onFocus={() => {
+              if (isSpatialFocusActive() && activeTab !== 'characters') {
                 setActiveTab('characters')
               }
             }}
@@ -259,9 +259,9 @@ function WhereToBuyCard({ game }: { game: Game }) {
   if (!vndbId || (!loading && offers.length === 0)) return null
 
   return (
-    <section className="info-card">
+    <section className="info">
       <h2 className="section-title">Where to buy</h2>
-      <p className="info-card__note">Official store pages with live DLsite &amp; Steam pricing.</p>
+      <p className="info__note">Official store pages with live DLsite &amp; Steam pricing.</p>
       {loading ? (
         <div className="details-stores">
           <div className="skeleton" style={{ height: 38, borderRadius: 10 }} />

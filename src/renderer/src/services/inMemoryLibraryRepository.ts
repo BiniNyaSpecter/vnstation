@@ -102,6 +102,15 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     })
   }
 
+  async setCollectionGames(collectionId: string, gameIds: string[]): Promise<void> {
+    if (!this.collections.some((c) => c.id === collectionId)) throw new Error('That collection no longer exists.')
+    const unique = [...new Set(gameIds)]
+    if (unique.some((id) => !this.entries.some((entry) => entry.id === id))) {
+      throw new Error('One of those games is no longer in your library.')
+    }
+    this.collections = this.collections.map((c) => (c.id === collectionId ? { ...c, gameIds: unique } : c))
+  }
+
   async verifyGame(): Promise<VerifyResult> {
     return { executableExists: true, workingDirectoryExists: true }
   }

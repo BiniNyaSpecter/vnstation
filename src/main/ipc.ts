@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent, type OpenDialogOptions } from 'electron'
 import { IPC } from '@shared/ipc'
 import type { AppInfo, PickExecutableResult, PickFolderResult, ScanFolderResult } from '@shared/api'
-import type { GameLauncher, LibraryRepository, PreferencesRepository, SocialApi, SteamApi, StoreApi } from '@shared/contracts'
+import type { GameLauncher, LibraryRepository, PreferencesRepository, SocialApi, SteamApi, StoreApi, UpdaterApi } from '@shared/contracts'
+import type { Preferences } from '@shared/types'
 import { InvalidExecutableError, validateDirectory, validateExecutable } from './executables'
 import { scanFolderForExecutables } from './folderScanner'
 import { toResult } from './ipcResult'
@@ -11,6 +12,7 @@ import {
   parseArtworkKind,
   parseBooleanFlag,
   parseCharactersOptions,
+  parseCheckUpdateOptions,
   parseClassificationOverride,
   parseDlsiteWorkId,
   parseEmailInput,
@@ -22,6 +24,8 @@ import {
   parseLaunchOptions,
   parseLoginInput,
   parseMessageQueryOptions,
+  parseOptionalReleaseUrl,
+  parsePreferencesSave,
   parseProfilePatch,
   parseRefreshOptions,
   parseRegisterInput,
@@ -49,6 +53,8 @@ export interface IpcDependencies {
   steam?: SteamApi
   store?: StoreApi
   social?: SocialApi
+  updater?: UpdaterApi
+  onSettingsSaved?: (prefs: Preferences) => void
   launcher: GameLauncher
   databasePath: string
 }
@@ -116,7 +122,7 @@ async function scanFolder(event: IpcMainInvokeEvent): Promise<ScanFolderResult> 
 }
 
 /** Registers every allowlisted IPC handler. Add new channels to `shared/ipc.ts` first. */
-export function registerIpcHandlers({ isTrustedUrl, library, settings, metadata, steam, store, social, launcher, databasePath }: IpcDependencies): void {
+export function registerIpcHandlers({ isTrustedUrl, library, settings, metadata, steam, store, social, updater, onSettingsSaved, launcher, databasePath }: IpcDependencies): void {
   /** Registers one channel: checks the sender, runs the handler, returns the envelope. */
   const handle = <Args extends unknown[], R>(
     channel: string,
@@ -143,6 +149,7 @@ export function registerIpcHandlers({ isTrustedUrl, library, settings, metadata,
   handle(IPC.library.updateCollection, (_e, id: never, input: never) => library.updateCollection(id, input))
   handle(IPC.library.deleteCollection, (_e, id: never) => library.deleteCollection(id))
   handle(IPC.library.setGameCollections, (_e, gameId: never, ids: never) => library.setGameCollections(gameId, ids))
+  handle(IPC.library.setCollectionGames, (_e, collectionId: never, ids: never) => library.setCollectionGames(collectionId, ids))
   handle(IPC.library.verifyGame, (_e, id: never) => library.verifyGame(id))
   handle(IPC.library.addSampleGames, () => library.addSampleGames())
   handle(IPC.library.removeSampleGames, () => library.removeSampleGames())
@@ -248,7 +255,24 @@ export function registerIpcHandlers({ isTrustedUrl, library, settings, metadata,
   }
 
   handle(IPC.settings.load, () => settings.load())
-  handle(IPC.settings.save, (_e, prefs: never) => settings.save(prefs))
+  handle(IPC.settings.save, async (_e, prefs: never) => {
+    const clean = parsePreferencesSave(prefs)
+    await settings.save(clean)
+    onSettingsSaved?.(clean)
+  })
+
+  if (updater) {
+    handle(IPC.updater.getState, () => updater.getState())
+    handle(IPC.updater.checkForUpdates, (_e, options: never) =>
+      updater.checkForUpdates(parseCheckUpdateOptions(options))
+    )
+    handle(IPC.updater.downloadUpdate, () => updater.downloadUpdate())
+    handle(IPC.updater.cancelDownload, () => updater.cancelDownload())
+    handle(IPC.updater.installUpdate, () => updater.installUpdate())
+    handle(IPC.updater.openReleasePage, (_e, url: never) =>
+      updater.openReleasePage(parseOptionalReleaseUrl(url))
+    )
+  }
 
   handle(IPC.launcher.launch, (_e, gameId: never, options: never) =>
     launcher.launch(parseId(gameId, 'game'), parseLaunchOptions(options))

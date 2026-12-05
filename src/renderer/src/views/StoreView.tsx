@@ -43,8 +43,20 @@ interface CachedCatalog {
 }
 
 // Keep recent Store results warm in memory so tab switches render in 0ms without skeleton flashes.
+const BANNER_CACHE_MAX = 6
+const CATALOG_CACHE_MAX = 20
 const bannerSessionCache = new Map<string, CachedBanner>()
 const catalogSessionCache = new Map<string, CachedCatalog>()
+
+function setBoundedCache<T>(cache: Map<string, T>, key: string, value: T, maxSize: number): void {
+  if (cache.has(key)) cache.delete(key)
+  cache.set(key, value)
+  while (cache.size > maxSize) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
 
 function buildStoreSearchUrl(store: StoreDefinition, query: string, allowAdult: boolean): string {
   const trimmed = query.trim()
@@ -82,8 +94,10 @@ export function StoreView() {
   const [loading, setLoading] = useState(() => !initialFresh)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null)
   const [selectedItem, setSelectedItem] = useState<StoreCatalogItem | null>(null)
-  const [modalOffers, setModalOffers] = useState<StoreOffer[] | null>(null)
+  const [modalOffers, setModalOffers] = useState<{ itemId: string; offers: StoreOffer[] } | null>(null)
+  const [modalOffersLoading, setModalOffersLoading] = useState(false)
 
   const reqSeqRef = useRef(0)
   const loadMoreRef = useRef<HTMLDivElement>(null)
@@ -105,6 +119,7 @@ export function StoreView() {
           setPage(cached.page)
           setHasMore(cached.hasMore)
           setError(null)
+          setLoadMoreError(null)
           setLoading(false)
           setLoadingMore(false)
           return
@@ -114,9 +129,11 @@ export function StoreView() {
       const seq = ++reqSeqRef.current
       if (append) {
         setLoadingMore(true)
+        setLoadMoreError(null)
       } else {
         setLoading(true)
         setError(null)
+        setLoadMoreError(null)
       }
       try {
         const res = await services.store.browse({
@@ -143,33 +160,45 @@ export function StoreView() {
               return true
             })
             const nextList = additions.length > 0 ? [...prev, ...additions] : prev
-            catalogSessionCache.set(cacheKey, {
-              items: nextList,
-              source: res.source,
-              page: nextPage,
-              hasMore: Boolean(res.hasMore),
-              fetchedAt: Date.now()
-            })
+            setBoundedCache(
+              catalogSessionCache,
+              cacheKey,
+              {
+                items: nextList,
+                source: res.source,
+                page: nextPage,
+                hasMore: Boolean(res.hasMore),
+                fetchedAt: Date.now()
+              },
+              CATALOG_CACHE_MAX
+            )
             return nextList
           })
         } else {
           setItems(res.items)
-          catalogSessionCache.set(cacheKey, {
-            items: res.items,
-            source: res.source,
-            page: nextPage,
-            hasMore: Boolean(res.hasMore),
-            fetchedAt: Date.now()
-          })
+          setBoundedCache(
+            catalogSessionCache,
+            cacheKey,
+            {
+              items: res.items,
+              source: res.source,
+              page: nextPage,
+              hasMore: Boolean(res.hasMore),
+              fetchedAt: Date.now()
+            },
+            CATALOG_CACHE_MAX
+          )
         }
       } catch (err) {
         if (reqSeqRef.current !== seq) return
         const msg = err instanceof Error ? err.message : 'Could not load store catalog.'
-        if (!append) {
+        if (append) {
+          setLoadMoreError(msg)
+        } else {
           setError(msg)
           setItems([])
+          setHasMore(false)
         }
-        setHasMore(false)
       } finally {
         if (reqSeqRef.current === seq) {
           setLoading(false)
@@ -187,9 +216,14 @@ export function StoreView() {
   // Lazy-load full sibling storefront links (JAST, MangaGamer, GOG, itch.io, etc.) only when modal opens
   useEffect(() => {
     setModalOffers(null)
+    const itemId = selectedItem?.id ?? null
     const vndbId = selectedItem?.vndbId
-    if (!vndbId) return
+    if (!itemId || !vndbId) {
+      setModalOffersLoading(false)
+      return
+    }
     let cancelled = false
+    setModalOffersLoading(true)
     services.store
       .getOffersForVn(vndbId, { allowAdult })
       .then((extra) => {
@@ -205,10 +239,13 @@ export function StoreView() {
             merged.set(key, { ...prev, price: o.price })
           }
         }
-        setModalOffers(Array.from(merged.values()))
+        setModalOffers({ itemId, offers: Array.from(merged.values()) })
       })
       .catch(() => {
         // Keep existing offers if sibling fetch fails
+      })
+      .finally(() => {
+        if (!cancelled) setModalOffersLoading(false)
       })
     return () => {
       cancelled = true
@@ -218,7 +255,7 @@ export function StoreView() {
   // Infinite scroll: automatically fetch next page when the user scrolls near the bottom
   useEffect(() => {
     const sentinel = loadMoreRef.current
-    if (!sentinel || !hasMore || loading || loadingMore) return
+    if (!sentinel || !hasMore || loading || loadingMore || loadMoreError) return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -232,7 +269,7 @@ export function StoreView() {
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [hasMore, loading, loadingMore, mode, submittedQuery, page, loadCatalogPage])
+  }, [hasMore, loading, loadingMore, loadMoreError, mode, submittedQuery, page, loadCatalogPage])
 
   const handleOpenExternal = useCallback(
     async (url: string, storeName: string) => {
@@ -277,7 +314,12 @@ export function StoreView() {
 
   const isDlsiteQuery =
     DLSITE_WORK_ID_REGEX.test(submittedQuery.trim()) || /dlsite\.com/i.test(submittedQuery)
-  const displayedModalOffers = modalOffers ?? selectedItem?.offers ?? []
+  const displayedModalOffers =
+    selectedItem && modalOffers?.itemId === selectedItem.id
+      ? modalOffers.offers
+      : selectedItem?.offers ?? []
+  const validSelectedVndbId =
+    selectedItem?.vndbId && /^v\d+$/i.test(selectedItem.vndbId) ? selectedItem.vndbId : null
 
   return (
     <div className="lib store-view">
@@ -292,26 +334,28 @@ export function StoreView() {
 
         {/* Store Search + Browse Mode Tabs */}
         <div className="store-toolbar">
-          <div className="store-modes" role="tablist" aria-label="Browse category">
-            {MODES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                role="tab"
-                aria-selected={mode === m.id}
-                className={cx('store-modes__btn', mode === m.id && 'is-active')}
-                data-nav=""
-                data-entry-point={m.id === 'trending' ? '' : undefined}
-                onClick={() => {
-                  setSubmittedQuery('')
-                  setMode(m.id)
-                }}
-              >
-                {m.label}
-              </button>
-            ))}
+          <div className="store-modes">
+            <div className="store-modes" role="tablist" aria-label="Browse category">
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === m.id}
+                  className={cx('store-modes__btn', mode === m.id && 'is-active')}
+                  data-nav=""
+                  data-entry-point={m.id === 'trending' ? '' : undefined}
+                  onClick={() => {
+                    setSubmittedQuery('')
+                    setMode(m.id)
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
             {submittedQuery && (
-              <span className="store-modes__active-query">
+              <span className="store-modes__active-query" role="status">
                 Results for “{submittedQuery}”
                 {source === 'dlsite' && ' (DLsite Direct API)'}
               </span>
@@ -404,6 +448,17 @@ export function StoreView() {
             <div ref={loadMoreRef} className="store-load-more">
               {loadingMore ? (
                 <span className="store-load-more__status">Loading more visual novels…</span>
+              ) : loadMoreError ? (
+                <div className="notice" role="alert">
+                  <Icon name="alert" size={18} />
+                  <span>{loadMoreError}</span>
+                  <Button
+                    size="sm"
+                    onClick={() => void loadCatalogPage(mode, submittedQuery, page + 1, true)}
+                  >
+                    Retry
+                  </Button>
+                </div>
               ) : hasMore ? (
                 <Button
                   variant="ghost"
@@ -480,6 +535,11 @@ export function StoreView() {
 
               <div className="store-modal__offers-block">
                 <h3 className="section-title">Where to Buy</h3>
+                {modalOffersLoading && (
+                  <p className="store-modal__empty" role="status">
+                    Checking additional storefronts…
+                  </p>
+                )}
                 {displayedModalOffers.length > 0 ? (
                   <ul className="store-offers-list">
                     {displayedModalOffers.map((offer) => {
@@ -562,12 +622,12 @@ export function StoreView() {
               </div>
             </DialogBody>
             <DialogActions>
-              {selectedItem.vndbId && (
+              {validSelectedVndbId && (
                 <Button
                   variant="ghost"
                   icon="external"
                   onClick={() =>
-                    void handleOpenExternal(`https://vndb.org/${selectedItem.vndbId}`, 'VNDB')
+                    void handleOpenExternal(`https://vndb.org/${validSelectedVndbId}`, 'VNDB')
                   }
                 >
                   View on VNDB
@@ -610,6 +670,7 @@ const StoreHeroCarousel = memo(function StoreHeroCarousel({
     const cached = bannerSessionCache.get(cacheKey)
     if (cached && Date.now() - cached.fetchedAt < SESSION_CACHE_TTL_MS) {
       setBannerItems(cached.items)
+      setSlideIndex(0)
       setBannerLoading(false)
       return
     }
@@ -619,7 +680,7 @@ const StoreHeroCarousel = memo(function StoreHeroCarousel({
       .getRecommendations({ allowAdult, limit: 5 })
       .then((res) => {
         if (recSeqRef.current !== seq) return
-        bannerSessionCache.set(cacheKey, { items: res.items, fetchedAt: Date.now() })
+        setBoundedCache(bannerSessionCache, cacheKey, { items: res.items, fetchedAt: Date.now() }, BANNER_CACHE_MAX)
         setBannerItems(res.items)
         setSlideIndex(0)
       })
@@ -696,6 +757,7 @@ const StoreHeroCarousel = memo(function StoreHeroCarousel({
                 type="button"
                 className="store-carousel__arrow store-carousel__arrow--prev"
                 aria-label="Previous recommended visual novel"
+                data-nav=""
                 onClick={() => stepSlide(-1)}
               >
                 <Icon name="chevronLeft" size={20} />
@@ -704,6 +766,7 @@ const StoreHeroCarousel = memo(function StoreHeroCarousel({
                 type="button"
                 className="store-carousel__arrow store-carousel__arrow--next"
                 aria-label="Next recommended visual novel"
+                data-nav=""
                 onClick={() => stepSlide(1)}
               >
                 <Icon name="chevronRight" size={20} />
@@ -777,6 +840,7 @@ const StoreHeroCarousel = memo(function StoreHeroCarousel({
                   aria-selected={idx === slideIndex}
                   aria-label={`Show slide ${idx + 1}: ${slide.title}`}
                   className={cx('store-carousel__dot', idx === slideIndex && 'is-active')}
+                  data-nav=""
                   onClick={() => setSlideIndex(idx)}
                 />
               ))}
@@ -837,6 +901,7 @@ const StoreSearchForm = memo(function StoreSearchForm({
             type="button"
             className="store-search__clear"
             aria-label="Clear store search"
+            data-nav=""
             onClick={() => {
               setSearchInput('')
               onClear()

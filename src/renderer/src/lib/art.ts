@@ -246,11 +246,20 @@ export function wrapTitle(title: string, maxUnits: number, maxLines: number): st
 
 const toDataUri = (svg: string): string => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 
+const ART_CACHE_LIMIT = 100
 const cache = new Map<string, string>()
 const memo = (key: string, build: () => string): string => {
   const hit = cache.get(key)
-  if (hit) return hit
+  if (hit) {
+    cache.delete(key)
+    cache.set(key, hit)
+    return hit
+  }
   const value = build()
+  if (cache.size >= ART_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
   cache.set(key, value)
   return value
 }

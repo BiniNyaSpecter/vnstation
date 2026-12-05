@@ -1,6 +1,12 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { SocialApi } from '@shared/social'
+
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8')
+  const bufB = Buffer.from(b, 'utf8')
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB)
+}
 
 function buildRecoveryHtml(csrfToken: string): string {
   return `<!doctype html>
@@ -211,6 +217,7 @@ export function startLocalRecoveryServer(
       idleTimer = setTimeout(() => {
         try {
           server.close()
+          server.closeAllConnections?.()
         } catch {
           // ignore
         }
@@ -238,7 +245,7 @@ export function startLocalRecoveryServer(
       if (
         !allowedOrigins.has(origin) ||
         !contentType.includes('application/json') ||
-        headerCsrf !== csrfToken
+        !safeEqual(headerCsrf, csrfToken)
       ) {
         res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: false, message: 'Invalid request origin or security token.' }))
@@ -287,6 +294,7 @@ export function startLocalRecoveryServer(
             setTimeout(() => {
               try {
                 server.close()
+                server.closeAllConnections?.()
               } catch {
                 // ignore
               }
@@ -302,6 +310,16 @@ export function startLocalRecoveryServer(
           }
         })()
       })
+      return
+    }
+
+    const pathname = url.split('?')[0] || '/'
+    if (method !== 'GET' || (pathname !== '/' && pathname !== '/reset')) {
+      res.writeHead(method === 'GET' ? 404 : 405, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/plain; charset=utf-8'
+      })
+      res.end(method === 'GET' ? 'Not found.' : 'Method not allowed.')
       return
     }
 

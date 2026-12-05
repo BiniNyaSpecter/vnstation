@@ -32,6 +32,11 @@ export function TopBar() {
   const setSearch = useAppStore((state) => state.setSearch)
   const openDialog = useAppStore((state) => state.openDialog)
   const showingSamples = useAppStore((state) => state.games.some((game) => game.isSample))
+  const updateAvailable = useAppStore((state) =>
+    state.updateState && (state.updateState.status === 'available' || state.updateState.status === 'downloaded')
+      ? state.updateState.available
+      : null
+  )
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [scrolledDown, setScrolledDown] = useState(false)
   const scrolledRef = useRef(false)
@@ -94,6 +99,16 @@ export function TopBar() {
         </>
       )}
       <div className="topbar__cluster">
+        {updateAvailable && (
+          <button
+            type="button"
+            className="preview-pill preview-pill--update"
+            title={`VNStation v${updateAvailable.version} is ready — open Settings to update`}
+            onClick={() => navigate({ name: 'settings' })}
+          >
+            Update v{updateAvailable.version}
+          </button>
+        )}
         {!online && (
           <span className="preview-pill" title="You are offline. Your library and games work normally; online VNDB lookups will resume when you reconnect.">
             Offline

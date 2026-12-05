@@ -96,7 +96,12 @@ export function validateAllowedStoreUrl(raw: string): string {
   } catch {
     throw new UserFacingError('Invalid store link.')
   }
-  if (parsed.protocol !== 'https:') {
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.port !== '' ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
     throw new UserFacingError('Only secure https:// store links can be opened.')
   }
   const host = parsed.hostname.toLowerCase()
@@ -105,6 +110,10 @@ export function validateAllowedStoreUrl(raw: string): string {
     ALLOWED_STORE_SUFFIXES.some((suffix) => host.endsWith(suffix))
   if (!allowed) {
     throw new UserFacingError(`Store host "${host}" is not in VNStation's allowlisted storefronts.`)
+  }
+  // Block Steam's open-redirect endpoint (`/linkfilter/?u=...`)
+  if (host === 'store.steampowered.com' && parsed.pathname.toLowerCase().startsWith('/linkfilter')) {
+    throw new UserFacingError('Redirect links cannot be opened from the store hub.')
   }
   return parsed.toString()
 }
@@ -539,6 +548,7 @@ export class StoreService implements StoreApi {
           fallbackCoverUrl: current.fallbackCoverUrl ?? incoming.fallbackCoverUrl,
           description: current.description ?? incoming.description,
           rating: current.rating ?? incoming.rating,
+          contentRating: strictest(current.contentRating, incoming.contentRating),
           tags: current.tags.length > 1 ? current.tags : incoming.tags,
           offers: Array.from(offerMap.values())
         }
@@ -615,14 +625,15 @@ export class StoreService implements StoreApi {
 
     if (!isRecord(payload) || !Array.isArray(payload.results)) return [...items]
 
-    const vnByDlsite = new Map<string, Record<string, unknown>>()
-    const vnBySteam = new Map<string, Record<string, unknown>>()
+    const vnByDlsite = new Map<string, { vn: Record<string, unknown>; minAge: number | null }>()
+    const vnBySteam = new Map<string, { vn: Record<string, unknown>; minAge: number | null }>()
 
     for (const rel of payload.results) {
       if (!isRecord(rel)) continue
       const vns = Array.isArray(rel.vns) ? rel.vns.filter(isRecord) : []
       const primaryVn = vns[0]
       if (!primaryVn || !str(primaryVn.id)) continue
+      const relMinAge = num(rel.minage)
 
       const links = Array.isArray(rel.extlinks) ? rel.extlinks.filter(isRecord) : []
       for (const link of links) {
@@ -630,34 +641,56 @@ export class StoreService implements StoreApi {
         const rawId = str(link.id) ?? (num(link.id) !== null ? String(link.id) : null)
         if (site === 'dlsite' && rawId) {
           const norm = normalizeDlsiteWorkId(rawId)
-          if (norm) vnByDlsite.set(norm, primaryVn)
+          if (norm) vnByDlsite.set(norm, { vn: primaryVn, minAge: relMinAge })
         } else if (site === 'steam' && rawId) {
-          vnBySteam.set(rawId, primaryVn)
+          vnBySteam.set(rawId, { vn: primaryVn, minAge: relMinAge })
         }
       }
     }
 
     // Skip the extra 2nd `/release` round-trip per browse page: the detail modal lazily loads
     // sibling storefronts via `getOffersForVn(item.vndbId)` when opened.
-    return items.map((item) => {
+    const enriched: StoreCatalogItem[] = []
+    for (const item of items) {
       const steamId = item.offers.find((o) => o.storeId === 'steam')?.externalId ?? null
-      const vn =
+      const match =
         (item.dlsiteId ? vnByDlsite.get(item.dlsiteId) : undefined) ??
         (steamId ? vnBySteam.get(steamId) : undefined)
-      if (!vn) return item
+      if (!match) {
+        if (allowAdult || item.contentRating !== 'restricted') enriched.push(item)
+        continue
+      }
+      const { vn, minAge } = match
 
       const vndbId = str(vn.id)
       const devs = Array.isArray(vn.developers) ? vn.developers.filter(isRecord) : []
       const devName = devs[0] ? str(devs[0].name) : null
       const rawTags = Array.isArray(vn.tags) ? vn.tags.filter(isRecord) : []
-      const parsedTags = rawTags
-        .filter((t) => (num(t.spoiler) ?? 0) === 0 && str(t.category) !== 'ero' && (num(t.rating) ?? 0) >= 1.5)
-        .sort((a, b) => (num(b.rating) ?? 0) - (num(a.rating) ?? 0))
+      const allTags = rawTags
+        .map((t) => ({
+          name: str(t.name) ?? '',
+          category: str(t.category) ?? 'cont',
+          rating: num(t.rating) ?? 0,
+          spoiler: num(t.spoiler) ?? 0
+        }))
+        .filter((t) => t.name !== '')
+      const parsedTags = allTags
+        .filter((t) => t.spoiler === 0 && t.category !== 'ero' && t.rating >= 1.5)
+        .sort((a, b) => b.rating - a.rating)
         .slice(0, 6)
-        .map((t) => str(t.name))
-        .filter((t): t is string => Boolean(t))
+        .map((t) => t.name)
 
       const img = isRecord(vn.image) ? vn.image : null
+      const imageFlags = img
+        ? { sexual: num(img.sexual) ?? 0, violence: num(img.violence) ?? 0 }
+        : null
+      const vndbRating = strictest(
+        ratingFromSignals(imageFlags, allTags),
+        minAge !== null ? ratingFromMinAge([minAge]) : 'unrated'
+      )
+      const mergedRating = strictest(item.contentRating, vndbRating)
+      if (mergedRating === 'restricted' && !allowAdult) continue
+
       const imgUrl = img ? (str(img.thumbnail) ?? str(img.url)) : null
       const safeVndbCover =
         imgUrl &&
@@ -666,7 +699,7 @@ export class StoreService implements StoreApi {
           ? imgUrl
           : null
 
-      return {
+      enriched.push({
         ...item,
         vndbId: vndbId ?? item.vndbId,
         originalTitle: str(vn.alttitle) ?? item.originalTitle,
@@ -675,12 +708,15 @@ export class StoreService implements StoreApi {
         coverUrl: item.coverUrl ?? safeVndbCover,
         description: cleanVndbDescription(str(vn.description)) ?? item.description,
         rating: item.rating ?? (num(vn.rating) !== null ? Math.round(num(vn.rating)!) : null),
+        contentRating: mergedRating,
         tags: parsedTags.length > 0 ? parsedTags : item.tags
-      }
-    })
+      })
+    }
+    return enriched
   }
 
   private async vndbPost(path: string, body: Record<string, unknown>): Promise<unknown> {
+    const isTest = Boolean(process.env['VITEST']) || process.env['NODE_ENV'] === 'test'
     return this.deps.scheduler.run(async () => {
       const res = await this.deps.fetcher(`${VNDB_API}${path}`, {
         method: 'POST',
@@ -688,7 +724,8 @@ export class StoreService implements StoreApi {
           'Content-Type': 'application/json',
           'User-Agent': this.deps.userAgent
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        ...(isTest ? {} : { signal: AbortSignal.timeout(15_000) })
       })
       if (res.status === 429) {
         throw new UserFacingError('VNDB rate limit reached — please wait a moment and try again.')
@@ -1066,7 +1103,14 @@ export class StoreService implements StoreApi {
           externalId = workId
           const siteMatch = /dlsite\.com\/([a-z]+)\//i.exec(safeUrl)
           siteCategory = siteMatch?.[1]?.toLowerCase() ?? (allowAdult ? 'maniax' : 'home')
-          if (!allowAdult && (siteCategory === 'maniax' || siteCategory === 'pro' || siteCategory === 'books')) {
+          if (
+            !allowAdult &&
+            (siteCategory === 'maniax' ||
+              siteCategory === 'pro' ||
+              siteCategory === 'books' ||
+              siteCategory === 'girls' ||
+              siteCategory === 'bl')
+          ) {
             continue
           }
           safeUrl = dlsiteProductUrl(workId, siteCategory)

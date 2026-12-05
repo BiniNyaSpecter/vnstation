@@ -4,6 +4,8 @@ import type { LauncherEvent, RunningGame } from '@shared/launcher'
 import type { ArtworkKind } from '@shared/metadata'
 import type { SocialEvent, SocialSessionState } from '@shared/social'
 import type { Collection, Game, GameEntry, Preferences } from '@shared/types'
+import type { UpdateState } from '@shared/updater'
+import { clearDecodedImages } from '@renderer/lib/imageCache'
 import { createStore } from '@renderer/lib/store'
 import { useStore } from '@renderer/lib/useStore'
 import { DEFAULT_PREFS, readLegacyPrefs, sanitizePrefs } from '@renderer/lib/prefs'
@@ -17,7 +19,6 @@ export type Route =
   | { name: 'home' }
   | { name: 'library' }
   | { name: 'store' }
-  | { name: 'recent' }
   | { name: 'favorites' }
   | { name: 'collections'; collectionId: string | null }
   | { name: 'friends' }
@@ -39,6 +40,7 @@ export type DialogState =
   | { type: 'match-game'; gameId: string }
   | { type: 'age-gate' }
   | { type: 'game-collections'; gameId: string }
+  | { type: 'collection-games'; collectionId: string | null }
   | { type: 'collection-form'; collectionId: string | null }
   | { type: 'delete-collection'; collectionId: string }
   | null
@@ -64,6 +66,7 @@ interface AppState {
   social: SocialSessionState
   activeConversationId: string | null
   draftMessages: Record<string, string>
+  updateState: UpdateState | null
 }
 
 interface AppActions {
@@ -96,6 +99,12 @@ interface AppActions {
   updateCollection: (id: string, input: CollectionInput) => Promise<boolean>
   deleteCollection: (id: string) => Promise<void>
   setGameCollections: (gameId: string, collectionIds: string[]) => Promise<boolean>
+  setCollectionGames: (collectionId: string, gameIds: string[]) => Promise<boolean>
+  checkForUpdates: (options?: { silent?: boolean }) => Promise<void>
+  downloadUpdate: () => Promise<void>
+  cancelUpdateDownload: () => Promise<void>
+  installUpdate: () => Promise<void>
+  openUpdateReleasePage: (url?: string) => Promise<void>
   addSampleGames: () => Promise<void>
   removeSampleGames: () => Promise<void>
   verifyGame: (id: string) => Promise<VerifyResult | null>
@@ -145,7 +154,6 @@ const CATEGORY_ROUTES: readonly Route[] = [
   { name: 'home' },
   { name: 'library' },
   { name: 'store' },
-  { name: 'recent' },
   { name: 'favorites' },
   { name: 'collections', collectionId: null },
   { name: 'friends' },
@@ -172,9 +180,10 @@ async function loadPreferences(): Promise<Preferences> {
   }
 }
 
-const firstVisible = (games: Game[]): Game | undefined =>
-  recentlyPlayed(games.filter((g) => g.contentRating !== 'restricted'), 1)[0] ??
-  games.find((g) => g.contentRating !== 'restricted')
+const firstVisible = (games: Game[], showRestricted = false): Game | undefined => {
+  const pool = showRestricted ? games : games.filter((g) => g.contentRating !== 'restricted')
+  return recentlyPlayed(pool, 1)[0] ?? pool[0]
+}
 
 export const appStore = createStore<AppStore>((set, get) => {
   const applyEntries = (entries: GameEntry[]): void => set({ entries, games: resolveEntries(entries) })
@@ -186,10 +195,12 @@ export const appStore = createStore<AppStore>((set, get) => {
   const reload = async (): Promise<void> => {
     const snapshot = await services.library.load()
     applyEntries(snapshot.entries)
-    const { games, selectedGameId } = get()
+    const { games, selectedGameId, prefs } = get()
     set({
       collections: snapshot.collections,
-      selectedGameId: games.some((g) => g.id === selectedGameId) ? selectedGameId : (firstVisible(games)?.id ?? null)
+      selectedGameId: games.some((g) => g.id === selectedGameId)
+        ? selectedGameId
+        : (firstVisible(games, prefs.showRestricted)?.id ?? null)
     })
   }
 
@@ -198,6 +209,9 @@ export const appStore = createStore<AppStore>((set, get) => {
 
   let unsubscribeLauncher: (() => void) | null = null
   let unsubscribeSocial: (() => void) | null = null
+  let unsubscribeUpdater: (() => void) | null = null
+  let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
+  let initSeq = 0
   let refreshSocialInFlight: Promise<void> | null = null
   let refreshSocialPending = false
 
@@ -257,8 +271,10 @@ export const appStore = createStore<AppStore>((set, get) => {
     social: EMPTY_SOCIAL_STATE,
     activeConversationId: null,
     draftMessages: {},
+    updateState: null,
 
     async init() {
+      const seq = ++initSeq
       if (get().entries.length === 0) {
         set({ status: 'loading' })
       }
@@ -266,13 +282,23 @@ export const appStore = createStore<AppStore>((set, get) => {
       unsubscribeLauncher = services.launcher.subscribe(onLauncherEvent)
       unsubscribeSocial?.()
       unsubscribeSocial = services.social.subscribe(onSocialEvent)
+      unsubscribeUpdater?.()
+      unsubscribeUpdater = services.updater.subscribe((next) => {
+        set({ updateState: next })
+      })
+      if (startupUpdateTimer) {
+        clearTimeout(startupUpdateTimer)
+        startupUpdateTimer = null
+      }
       try {
-        const [snapshot, appInfo, prefs, runningList] = await Promise.all([
+        const [snapshot, appInfo, prefs, runningList, updateState] = await Promise.all([
           services.library.load(),
           bridge ? bridge.app.getInfo().catch(() => null) : Promise.resolve(null),
           loadPreferences(),
-          services.launcher.running().catch(() => [])
+          services.launcher.running().catch(() => []),
+          bridge ? services.updater.getState().catch(() => null) : Promise.resolve(null)
         ])
+        if (seq !== initSeq) return
         const games = resolveEntries(snapshot.entries)
         const runningGames: Record<string, RunningGame> = {}
         for (const item of runningList) runningGames[item.gameId] = item
@@ -284,13 +310,26 @@ export const appStore = createStore<AppStore>((set, get) => {
           appInfo,
           prefs,
           runningGames,
-          selectedGameId: firstVisible(games)?.id ?? null
+          updateState,
+          selectedGameId: firstVisible(games, prefs.showRestricted)?.id ?? null
         })
+        if (startupUpdateTimer) {
+          clearTimeout(startupUpdateTimer)
+          startupUpdateTimer = null
+        }
+        if (bridge && prefs.autoCheckUpdates && appInfo?.isPackaged) {
+          startupUpdateTimer = setTimeout(() => {
+            startupUpdateTimer = null
+            if (seq !== initSeq || !get().prefs.autoCheckUpdates) return
+            void get().checkForUpdates({ silent: true })
+          }, 5_000)
+        }
         await Promise.race([
           get().refreshSocial(),
           new Promise<void>((resolve) => setTimeout(resolve, 50))
         ])
       } catch {
+        if (seq !== initSeq) return
         set({ status: get().entries.length > 0 ? 'ready' : 'error' })
       }
     },
@@ -403,7 +442,7 @@ export const appStore = createStore<AppStore>((set, get) => {
       set({ search })
       // Searching always happens in the library, wherever the user started typing.
       const { route } = get()
-      if (search && route.name !== 'library' && route.name !== 'favorites' && route.name !== 'recent') {
+      if (search && route.name !== 'library' && route.name !== 'favorites') {
         get().navigate({ name: 'library' })
       }
     },
@@ -550,6 +589,82 @@ export const appStore = createStore<AppStore>((set, get) => {
       }
     },
 
+    async setCollectionGames(collectionId, gameIds) {
+      try {
+        await services.library.setCollectionGames(collectionId, gameIds)
+        await reload()
+        const col = get().collections.find((c) => c.id === collectionId)
+        get().showToast(
+          col
+            ? `Updated “${col.name}” (${gameIds.length} ${gameIds.length === 1 ? 'game' : 'games'}).`
+            : 'Collection games updated.',
+          'success'
+        )
+        return true
+      } catch (error) {
+        fail(error, 'Could not update games in this collection.')
+        return false
+      }
+    },
+
+    async checkForUpdates(options) {
+      const silent = Boolean(options?.silent)
+      try {
+        const next = await services.updater.checkForUpdates({
+          includePrereleases: get().prefs.includeBetaUpdates
+        })
+        set({ updateState: next })
+        if (next.status === 'available' && next.available) {
+          get().showToast(`VNStation v${next.available.version} is available in Settings → Updates.`, 'info')
+        } else if (!silent && next.status === 'up-to-date') {
+          get().showToast('You are already running the latest version of VNStation.', 'success')
+        } else if (!silent && next.status === 'error' && next.error) {
+          get().showToast(next.error, 'error')
+        }
+      } catch (error) {
+        if (!silent) fail(error, 'Could not check for updates.')
+      }
+    },
+
+    async downloadUpdate() {
+      try {
+        const next = await services.updater.downloadUpdate()
+        set({ updateState: next })
+        if (next.status === 'downloaded') {
+          get().showToast('Update downloaded and ready to install.', 'success')
+        } else if (next.status === 'error' && next.error) {
+          get().showToast(next.error, 'error')
+        }
+      } catch (error) {
+        fail(error, 'Could not download the update.')
+      }
+    },
+
+    async cancelUpdateDownload() {
+      try {
+        const next = await services.updater.cancelDownload()
+        set({ updateState: next })
+      } catch (error) {
+        fail(error, 'Could not cancel the download.')
+      }
+    },
+
+    async installUpdate() {
+      try {
+        await services.updater.installUpdate()
+      } catch (error) {
+        fail(error, 'Could not launch the update installer.')
+      }
+    },
+
+    async openUpdateReleasePage(url) {
+      try {
+        await services.updater.openReleasePage(url)
+      } catch (error) {
+        fail(error, 'Could not open the GitHub Releases page.')
+      }
+    },
+
     async addSampleGames() {
       try {
         await services.library.addSampleGames()
@@ -615,6 +730,7 @@ export const appStore = createStore<AppStore>((set, get) => {
       try {
         const entry = await services.metadata.chooseArtwork(gameId, kind)
         if (entry) {
+          clearDecodedImages()
           replaceEntry(entry)
           get().showToast(kind === 'cover' ? 'Cover updated.' : 'Background updated.', 'success')
         }
@@ -625,6 +741,7 @@ export const appStore = createStore<AppStore>((set, get) => {
 
     async resetArtwork(gameId, kind) {
       try {
+        clearDecodedImages()
         replaceEntry(await services.metadata.resetArtwork(gameId, kind))
       } catch (error) {
         fail(error, 'Could not reset the artwork.')
@@ -634,6 +751,7 @@ export const appStore = createStore<AppStore>((set, get) => {
     async clearArtworkCache() {
       try {
         await services.metadata.clearCache()
+        clearDecodedImages()
         await reload()
         get().showToast('Downloaded artwork cleared. Use “Refresh details” on a game to download it again.', 'success')
       } catch (error) {

@@ -15,7 +15,6 @@ const MAIN_ITEMS: RailItem[] = [
   { name: 'home', label: 'Home', icon: 'home' },
   { name: 'library', label: 'My library', icon: 'library' },
   { name: 'store', label: 'Store', icon: 'store' },
-  { name: 'recent', label: 'Recently played', icon: 'recent' },
   { name: 'favorites', label: 'Favorites', icon: 'heart' },
   { name: 'collections', label: 'Collections', icon: 'collections' },
   { name: 'friends', label: 'Friends', icon: 'users' },
@@ -51,13 +50,10 @@ export function NavRail() {
           className={cx('rail__item', active === item.name && 'is-active')}
           data-nav=""
           aria-current={active === item.name ? 'page' : undefined}
-          aria-label={item.label}
+          aria-label={badgeCount > 0 ? `${item.label} (${badgeCount} unread)` : item.label}
           title={collapsed ? item.label : undefined}
-          onFocus={(event) => {
-            if (
-              (isSpatialFocusActive() || event.currentTarget.matches(':focus-visible')) &&
-              (active !== item.name || history.length > 1)
-            ) {
+          onFocus={() => {
+            if (isSpatialFocusActive() && (active !== item.name || history.length > 1)) {
               navigate(routeFor(item.name))
             }
           }}
