@@ -199,9 +199,12 @@
   --radius-panel: 18px;
   --radius-lg: 18px;
   --radius-md: 12px;
+  --radius: 12px;
   --radius-control: 12px;
   --radius-pill: 999px;
   --shadow-card: 0 18px 45px rgba(0, 0, 0, 0.45);
+  --text-muted: var(--text-dim);
+  --surface-2: var(--ink-800);
 
   --rail-w: 232px;
   --rail-w-collapsed: 76px;

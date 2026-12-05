@@ -198,7 +198,8 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
 
   const latestMessageId = messages[messages.length - 1]?.id ?? null
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced' ? 'auto' : 'smooth'
+    threadEndRef.current?.scrollIntoView({ behavior, block: 'end' })
   }, [latestMessageId, selectedId])
 
   if (!social.user || !social.profile) {
@@ -217,16 +218,22 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
     if (!selectedId || messages.length === 0) return
     const oldest = messages[0]
     try {
-      const older = await services.social.listMessages(selectedId, {
+      const targetConvoId = selectedId
+      const older = await services.social.listMessages(targetConvoId, {
         limit: PAGE_SIZE,
         before: oldest.createdAt
       })
-      setMessages((prev) => {
-        const next = mergeMessages(older, prev)
-        threadMessageCache.set(selectedId, next)
-        return next
-      })
-      setHasOlder(older.length >= PAGE_SIZE)
+      const base = threadMessageCache.get(targetConvoId) ?? []
+      const merged = mergeMessages(older, base)
+      cacheThreadMessages(targetConvoId, merged)
+      if (selectedIdRef.current === targetConvoId) {
+        setMessages((prev) => {
+          const next = mergeMessages(older, prev)
+          cacheThreadMessages(targetConvoId, next)
+          return next
+        })
+        setHasOlder(older.length >= PAGE_SIZE)
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not load older messages.', 'error')
     }
@@ -234,6 +241,7 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
 
   const handleSend = async (retryMessage?: DirectMessage) => {
     if (!selectedId || !activeConvo) return
+    const targetConvoId = selectedId
     const body = (retryMessage ? retryMessage.body : currentDraft).trim()
     if (!body || sending) return
 
@@ -243,7 +251,7 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
 
     const optimistic: DirectMessage = {
       id: retryMessage?.id ?? `temp-${clientMessageId}`,
-      conversationId: selectedId,
+      conversationId: targetConvoId,
       senderId: social.user!.id,
       clientMessageId,
       body,
@@ -252,10 +260,10 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
     }
 
     if (!retryMessage) {
-      setDraftMessage(selectedId, '')
+      setDraftMessage(targetConvoId, '')
       setMessages((prev) => {
         const next = [...prev, optimistic]
-        threadMessageCache.set(selectedId, next)
+        cacheThreadMessages(targetConvoId, next)
         return next
       })
     } else {
@@ -263,7 +271,7 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
         const next = prev.map((m) =>
           m.id === retryMessage.id ? { ...m, deliveryStatus: 'sending' as const } : m
         )
-        threadMessageCache.set(selectedId, next)
+        cacheThreadMessages(targetConvoId, next)
         return next
       })
     }
@@ -271,27 +279,43 @@ export function MessagesView({ conversationId }: { conversationId?: string | nul
     setSending(true)
     try {
       const delivered = await services.social.sendMessage({
-        conversationId: selectedId,
+        conversationId: targetConvoId,
         body,
         clientMessageId
       })
-      setMessages((prev) => {
-        const next = prev.map((m) =>
-          m.clientMessageId === clientMessageId || m.id === optimistic.id ? delivered : m
-        )
-        threadMessageCache.set(selectedId, next)
-        return next
-      })
+      const cachedThread = threadMessageCache.get(targetConvoId) ?? []
+      const updatedThread = cachedThread.map((m) =>
+        m.clientMessageId === clientMessageId || m.id === optimistic.id ? delivered : m
+      )
+      cacheThreadMessages(targetConvoId, updatedThread)
+      if (selectedIdRef.current === targetConvoId) {
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.clientMessageId === clientMessageId || m.id === optimistic.id ? delivered : m
+          )
+          cacheThreadMessages(targetConvoId, next)
+          return next
+        })
+      }
     } catch (err) {
-      setMessages((prev) => {
-        const next = prev.map((m) =>
-          m.clientMessageId === clientMessageId || m.id === optimistic.id
-            ? { ...m, deliveryStatus: 'failed' as const }
-            : m
-        )
-        threadMessageCache.set(selectedId, next)
-        return next
-      })
+      const cachedThread = threadMessageCache.get(targetConvoId) ?? []
+      const failedThread = cachedThread.map((m) =>
+        m.clientMessageId === clientMessageId || m.id === optimistic.id
+          ? { ...m, deliveryStatus: 'failed' as const }
+          : m
+      )
+      cacheThreadMessages(targetConvoId, failedThread)
+      if (selectedIdRef.current === targetConvoId) {
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.clientMessageId === clientMessageId || m.id === optimistic.id
+              ? { ...m, deliveryStatus: 'failed' as const }
+              : m
+          )
+          cacheThreadMessages(targetConvoId, next)
+          return next
+        })
+      }
       showToast(err instanceof Error ? err.message : 'Message failed to send.', 'error')
     } finally {
       setSending(false)

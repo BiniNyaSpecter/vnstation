@@ -28,10 +28,22 @@ export type ProcessSpawner = (
   options: { cwd: string }
 ) => SpawnedProcess
 
+function createSanitizedGameEnv(): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue
+    const upper = key.toUpperCase()
+    if (upper.startsWith('VNSTATION_') || upper.startsWith('VITE_') || upper.includes('SUPABASE')) continue
+    clean[key] = value
+  }
+  return clean
+}
+
 /** Spawns the executable directly with an argument array and `shell: false`. */
 export const defaultSpawner: ProcessSpawner = (executablePath, args, { cwd }) =>
   spawn(executablePath, args, {
     cwd,
+    env: createSanitizedGameEnv(),
     shell: false,
     windowsHide: false,
     stdio: 'ignore'

@@ -95,7 +95,8 @@ function EditGameForm({ game, onClose }: { game: Game; onClose: () => void }) {
     setBusy(false)
   }
 
-  const canSave = title.trim() !== '' && workingDirectory.trim() !== '' && !saving
+  const isSteamUri = /^steam:\/\/rungameid\/\d+$/i.test(executablePath.trim())
+  const canSave = title.trim() !== '' && (isSteamUri || workingDirectory.trim() !== '') && !saving
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()

@@ -11,12 +11,12 @@
   transition: grid-template-columns 220ms var(--ease);
 }
 
-.shell[data-nav='rail'][data-rail='collapsed'] {
+.shell[data-nav-layout='rail'][data-rail='collapsed'] {
   grid-template-columns: var(--rail-w-collapsed) minmax(0, 1fr);
 }
 
 /* Top-bar layout has no rail, whatever the rail was last set to. */
-.shell[data-nav='top'] {
+.shell[data-nav-layout='top'] {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -355,7 +355,7 @@
 }
 
 @media (max-width: 1480px) {
-  .preview-pill {
+  .preview-pill:not(.preview-pill--update) {
     display: none;
   }
 }

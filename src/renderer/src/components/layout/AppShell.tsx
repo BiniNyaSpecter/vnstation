@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { AddGameDialog } from '@renderer/components/dialogs/AddGameDialog'
 import { AgeGateDialog } from '@renderer/components/dialogs/AgeGate'
 import { CollectionFormDialog, DeleteCollectionDialog } from '@renderer/components/dialogs/CollectionDialogs'
+import { CollectionGamesDialog } from '@renderer/components/dialogs/CollectionGamesDialog'
 import { EditGameDialog } from '@renderer/components/dialogs/EditGameDialog'
 import { GameCollectionsDialog } from '@renderer/components/dialogs/GameCollectionsDialog'
 import { MatchDialog } from '@renderer/components/dialogs/MatchDialog'
@@ -41,13 +42,12 @@ export function AppShell() {
     route.name === 'home' ||
     route.name === 'details' ||
     route.name === 'library' ||
-    route.name === 'recent' ||
     route.name === 'favorites' ||
     route.name === 'collections'
   const isHeroRoute =
     route.name === 'home' ||
     route.name === 'details' ||
-    ((route.name === 'library' || route.name === 'recent' || route.name === 'favorites' || (route.name === 'collections' && route.collectionId !== null)) &&
+    ((route.name === 'library' || route.name === 'favorites' || (route.name === 'collections' && route.collectionId !== null)) &&
       libraryLayout === 'shelf')
 
   const routeKey =
@@ -93,8 +93,6 @@ export function AppShell() {
         return <LibraryView scope="all" />
       case 'store':
         return <StoreView />
-      case 'recent':
-        return <LibraryView scope="recent" />
       case 'favorites':
         return <LibraryView scope="favorites" />
       case 'collections':
@@ -113,7 +111,7 @@ export function AppShell() {
   })()
 
   return (
-    <div className="shell" data-rail={navLayout === 'rail' ? (collapsed ? 'collapsed' : 'expanded') : undefined} data-nav={navLayout}>
+    <div className="shell" data-rail={navLayout === 'rail' ? (collapsed ? 'collapsed' : 'expanded') : undefined} data-nav-layout={navLayout}>
       <WaveBackground paused={!isGameRoute} />
       <Backdrop
         game={backdropGame}
@@ -135,6 +133,7 @@ export function AppShell() {
       <MatchDialog />
       <AgeGateDialog />
       <GameCollectionsDialog />
+      <CollectionGamesDialog />
       <CollectionFormDialog />
       <DeleteCollectionDialog />
       <ToastHost />

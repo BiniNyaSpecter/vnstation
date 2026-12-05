@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { AccentId, GamepadConfirm, MotionMode, NavLayout, SortKey, ThemeId, TitleFont } from '@shared/types'
 import { SocialSection } from '@renderer/components/settings/SocialSection'
 import { SteamSection } from '@renderer/components/settings/SteamSection'
+import { UpdatesSection } from '@renderer/components/settings/UpdatesSection'
 import { Button } from '@renderer/components/ui/Button'
 import { Select } from '@renderer/components/ui/Select'
 import { Switch } from '@renderer/components/ui/Switch'
@@ -219,6 +220,29 @@ export function SettingsView() {
           </Row>
         </Section>
 
+        <Section title="Window & System Tray">
+          <Row
+            label="Minimize to system tray"
+            description="Hides VNStation to the Windows system tray instead of the taskbar whenever you minimize it (including when launching a game)."
+          >
+            <Switch
+              label="Minimize to system tray"
+              checked={prefs.minimizeToTray}
+              onChange={(value) => setPref('minimizeToTray', value)}
+            />
+          </Row>
+          <Row
+            label="Keep running in system tray on close"
+            description="Clicking the window close button hides VNStation to the system tray instead of exiting. Right-click the tray icon and choose Quit to exit."
+          >
+            <Switch
+              label="Keep running in system tray on close"
+              checked={prefs.closeToTray}
+              onChange={(value) => setPref('closeToTray', value)}
+            />
+          </Row>
+        </Section>
+
         <Section title="Controller">
           <Row
             label="Controller navigation"
@@ -264,6 +288,8 @@ export function SettingsView() {
           </Row>
           <ArtworkCacheRow />
         </Section>
+
+        <UpdatesSection />
 
         <Section title="About">
           <Row label="Version">{info ? `${info.name} ${info.version}${info.isPackaged ? '' : ' (development)'}` : unavailable}</Row>

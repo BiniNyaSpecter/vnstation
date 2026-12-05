@@ -52,7 +52,11 @@ export class LibraryService implements LibraryRepository {
   }
 
   async setGameCollections(gameId: string, collectionIds: string[]): Promise<void> {
-    return this.store.setGameCollections(parseId(gameId, 'game'), parseIdList(collectionIds))
+    return this.store.setGameCollections(parseId(gameId, 'game'), parseIdList(collectionIds, 'collection'))
+  }
+
+  async setCollectionGames(collectionId: string, gameIds: string[]): Promise<void> {
+    return this.store.setCollectionGames(parseId(collectionId, 'collection'), parseIdList(gameIds, 'game', 5_000))
   }
 
   async verifyGame(id: string): Promise<VerifyResult> {

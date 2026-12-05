@@ -12,6 +12,11 @@ export class InvalidExecutableError extends UserFacingError {
 
 const MAX_PATH_LENGTH = 32_767
 
+/** Rejects Windows UNC network shares (`\\server\share`) and NT device paths (`\\.\`, `\\?\`). */
+export function isUnsafeNetworkOrDevicePath(rawPath: string): boolean {
+  return rawPath.startsWith('\\\\') || rawPath.startsWith('//')
+}
+
 /**
  * Validates a path chosen for a library entry. Never executes the file: it only
  * checks that the path is absolute, is an .exe, and points at an existing file.
@@ -22,6 +27,9 @@ export async function validateExecutable(filePath: unknown): Promise<PickedExecu
   }
   if (filePath.includes('\0')) {
     throw new InvalidExecutableError('The selected path is not valid.')
+  }
+  if (isUnsafeNetworkOrDevicePath(filePath)) {
+    throw new InvalidExecutableError('Network share (UNC) or device paths are not supported.')
   }
   if (!isAbsolute(filePath)) {
     throw new InvalidExecutableError('The selected path must be absolute.')
@@ -41,7 +49,7 @@ export async function validateDirectory(dirPath: unknown): Promise<string> {
   if (typeof dirPath !== 'string' || dirPath.length === 0 || dirPath.length > MAX_PATH_LENGTH) {
     throw new InvalidExecutableError('No folder was selected.')
   }
-  if (dirPath.includes('\0') || !isAbsolute(dirPath)) {
+  if (dirPath.includes('\0') || !isAbsolute(dirPath) || isUnsafeNetworkOrDevicePath(dirPath)) {
     throw new InvalidExecutableError('The folder path is not valid.')
   }
   const info = await stat(dirPath).catch(() => null)

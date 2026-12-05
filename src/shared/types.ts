@@ -169,6 +169,14 @@ export interface Preferences {
   minimizeOnLaunch: boolean
   /** Restore and focus VNStation when a launched game exits. */
   restoreOnExit: boolean
+  /** Hide VNStation to the Windows system tray when minimized. */
+  minimizeToTray: boolean
+  /** Keep VNStation running in the system tray when closing the window. */
+  closeToTray: boolean
+  /** Automatically check GitHub Releases for newer VNStation versions on startup. */
+  autoCheckUpdates: boolean
+  /** Include beta / pre-release versions when checking for updates. */
+  includeBetaUpdates: boolean
   /** Navigate the library with a connected controller (Xbox, PlayStation, Switch, XInput). */
   gamepadEnabled: boolean
   /** Which face button confirms selections ("south" = A/Cross, "east" = B/Circle). */

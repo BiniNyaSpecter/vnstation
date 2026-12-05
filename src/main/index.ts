@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, Menu, net, protocol, safeStorage, shell } from 'electron'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
@@ -25,6 +26,8 @@ import { SocialService } from './social/socialService'
 import { SteamService } from './steam/steamService'
 import { fallbackCipher, type SecretCipher, SteamWebApiClient } from './steam/steamWebApi'
 import { StoreService } from './store/storeService'
+import { TrayManager } from './trayManager'
+import { UpdaterService } from './updater/updaterService'
 
 const isDev = !app.isPackaged
 const devServerUrl = isDev ? process.env['ELECTRON_RENDERER_URL'] : undefined
@@ -38,6 +41,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'vnstation-art', privileges: { s
 let database: Database | null = null
 let launcher: ProcessGameLauncher | null = null
 let recoveryServer: Server | null = null
+let trayManager: TrayManager | null = null
+let isQuitting = false
 
 function resolveAppIconPath(): string | undefined {
   const candidates = [
@@ -77,6 +82,31 @@ function createMainWindow(): BrowserWindow {
 
   hardenWebContents(window.webContents, isTrustedUrl)
   window.once('ready-to-show', () => window.show())
+
+  window.on('minimize', () => {
+    if (trayManager?.getPrefs().minimizeToTray) {
+      setImmediate(() => {
+        if (!window.isDestroyed() && window.isMinimized()) {
+          trayManager?.hideToTray()
+        }
+      })
+    } else {
+      trayManager?.rebuildMenu()
+    }
+  })
+
+  window.on('restore', () => trayManager?.rebuildMenu())
+
+  window.on('close', (event) => {
+    if (!isQuitting && trayManager?.getPrefs().closeToTray) {
+      event.preventDefault()
+      trayManager.hideToTray()
+    }
+  })
+
+  window.on('closed', () => trayManager?.markWindowClosed())
+  window.on('show', () => trayManager?.rebuildMenu())
+  window.on('hide', () => trayManager?.rebuildMenu())
 
   // Console-style full-screen toggle.
   window.webContents.on('before-input-event', (event, input) => {
@@ -167,6 +197,10 @@ async function start(): Promise<void> {
     onRecoveryRequested: () => {
       if (recoveryServer && recoveryServer.listening) return
       recoveryServer = startLocalRecoveryServer(social, () => {
+        if (trayManager?.isHiddenToTray()) {
+          trayManager.restoreFromTray()
+          return
+        }
         const [win] = BrowserWindow.getAllWindows()
         if (win && !win.isDestroyed()) {
           if (win.isMinimized()) win.restore()
@@ -210,9 +244,18 @@ async function start(): Promise<void> {
     window: {
       minimize: () => {
         const [win] = BrowserWindow.getAllWindows()
-        if (win && !win.isDestroyed()) win.minimize()
+        if (!win || win.isDestroyed()) return
+        if (trayManager?.getPrefs().minimizeToTray) {
+          trayManager.hideToTray()
+        } else {
+          win.minimize()
+        }
       },
       restoreAndFocus: () => {
+        if (trayManager?.isHiddenToTray()) {
+          trayManager.restoreFromTray()
+          return
+        }
         const [win] = BrowserWindow.getAllWindows()
         if (win && !win.isDestroyed()) {
           if (win.isMinimized()) win.restore()
@@ -227,12 +270,14 @@ async function start(): Promise<void> {
       const entry = store.findEntry(event.game.gameId)
       const title = entry?.user.title ?? entry?.provider.title ?? null
       social.setCurrentlyPlayingTitle(title)
+      trayManager?.rebuildMenu()
     } else if (event.type === 'stopped') {
       void (launcher ? launcher.running() : Promise.resolve([])).then((stillRunning) => {
         if (stillRunning.length === 0) {
           social.setCurrentlyPlayingTitle(null)
         }
       })
+      trayManager?.rebuildMenu()
     }
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
@@ -241,14 +286,93 @@ async function start(): Promise<void> {
     }
   })
 
+  const settingsStore = new SettingsStore(database)
+
+  const updater = new UpdaterService({
+    currentVersion: app.getVersion(),
+    userAgent: `${APP_CONFIG.name}/${app.getVersion()}`,
+    downloadDir: join(app.getPath('userData'), 'updates'),
+    fetcher: (url, init) => net.fetch(url, init),
+    openExternal: (url) => shell.openExternal(url),
+    launchInstaller: async (installerPath) => {
+      const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' })
+      child.unref()
+      isQuitting = true
+      app.quit()
+    }
+  })
+
+  updater.subscribe((state) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send(IPC.updater.events, state)
+      }
+    }
+  })
+
+  const readSavedTrayPrefs = async (): Promise<{
+    minimizeToTray: boolean
+    closeToTray: boolean
+    minimizeOnLaunch: boolean
+    restoreOnExit: boolean
+    includeBetaUpdates: boolean
+  }> => {
+    const raw = await settingsStore.load().catch(() => null)
+    const rec = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+    return {
+      minimizeToTray: rec.minimizeToTray === true,
+      closeToTray: rec.closeToTray === true,
+      minimizeOnLaunch: rec.minimizeOnLaunch === true,
+      restoreOnExit: rec.restoreOnExit !== false,
+      includeBetaUpdates: rec.includeBetaUpdates !== false
+    }
+  }
+
+  trayManager = new TrayManager({
+    iconPath: resolveAppIconPath(),
+    getWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
+    getRecentGames: () => store.getRecentPlayedTitles(5),
+    onLaunchGame: (gameId) => {
+      void readSavedTrayPrefs()
+        .then((saved) =>
+          launcher?.launch(gameId, {
+            minimizeOnLaunch: saved.minimizeOnLaunch,
+            restoreOnExit: saved.restoreOnExit
+          })
+        )
+        .catch(() => {
+          trayManager?.rebuildMenu()
+        })
+    },
+    onCheckForUpdates: () => {
+      void readSavedTrayPrefs().then((saved) =>
+        updater.checkForUpdates({ includePrereleases: saved.includeBetaUpdates })
+      )
+    },
+    onQuit: () => {
+      isQuitting = true
+      app.quit()
+    }
+  })
+
+  const initialTrayPrefs = await readSavedTrayPrefs()
+  trayManager.syncPrefs(initialTrayPrefs)
+
   registerIpcHandlers({
     isTrustedUrl,
     library: new LibraryService(store),
-    settings: new SettingsStore(database),
+    settings: settingsStore,
     metadata,
     steam,
     store: storeHub,
     social,
+    updater,
+    onSettingsSaved: (prefs) => {
+      trayManager?.syncPrefs({
+        minimizeToTray: prefs.minimizeToTray === true,
+        closeToTray: prefs.closeToTray === true
+      })
+    },
     launcher,
     databasePath
   })
@@ -256,23 +380,37 @@ async function start(): Promise<void> {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
+    else trayManager?.restoreFromTray()
   })
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  app.on('web-contents-created', (_event, contents) => {
+    hardenWebContents(contents, isTrustedUrl)
+  })
+  app.on('before-quit', () => {
+    isQuitting = true
+  })
   app.on('second-instance', () => {
+    if (trayManager?.isHiddenToTray()) {
+      trayManager.restoreFromTray()
+      return
+    }
     const [existing] = BrowserWindow.getAllWindows()
-    if (existing) {
+    if (existing && !existing.isDestroyed()) {
       if (existing.isMinimized()) existing.restore()
+      existing.show()
       existing.focus()
     }
   })
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
+    if (process.platform !== 'darwin' && !trayManager?.isHiddenToTray()) app.quit()
   })
   app.on('will-quit', () => {
+    trayManager?.dispose()
+    trayManager = null
     recoveryServer?.close()
     recoveryServer = null
     launcher?.closeAllRunning()
@@ -285,5 +423,8 @@ if (!app.requestSingleInstanceLock()) {
     database?.close()
     database = null
   })
-  void start()
+  void start().catch((err) => {
+    console.error('[vnstation] fatal startup error:', err)
+    app.quit()
+  })
 }

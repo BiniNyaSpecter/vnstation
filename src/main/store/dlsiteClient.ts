@@ -21,10 +21,16 @@ const HTML_ENTITIES: Record<string, string> = {
 function decodeHtml(raw: string): string {
   return raw
     .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/g, (m) => HTML_ENTITIES[m] ?? m)
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const cp = Number(dec)
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
+    })
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+const RESTRICTED_DLSITE_SITES = new Set(['maniax', 'pro', 'books', 'girls', 'bl'])
+const MAX_HTML_BYTES = 2 * 1024 * 1024
 
 export interface ScrapedDlsiteEntry {
   workId: string
@@ -233,7 +239,7 @@ export function candidateDlsiteSites(workId: string, allowAdult: boolean): strin
 }
 
 function contentRatingFromAgeCategory(ageCategory: number | null, siteCategory: string): ContentRating {
-  if (ageCategory === 3 || siteCategory === 'maniax' || siteCategory === 'pro' || siteCategory === 'books') {
+  if (ageCategory === 3 || RESTRICTED_DLSITE_SITES.has(siteCategory.toLowerCase())) {
     return 'restricted'
   }
   if (ageCategory === 2) return 'mature'
@@ -289,12 +295,12 @@ export class DlsiteClient {
     }
   }
 
-  private async fetchText(url: string, timeoutMs = 4_000): Promise<string | null> {
+  private async fetchText(url: string, allowAdult = false, timeoutMs = 4_000): Promise<string | null> {
     const isTest = Boolean(process.env['VITEST']) || process.env['NODE_ENV'] === 'test'
     const headers: Record<string, string> = {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'Accept-Language': 'en-US,en;q=0.9,ja;q=0.8',
-      Cookie: 'locale=en-us; adultchecked=1',
+      Cookie: allowAdult ? 'locale=en-us; adultchecked=1' : 'locale=en-us',
       'User-Agent': this.userAgent
     }
 
@@ -302,7 +308,8 @@ export class DlsiteClient {
       const res = await this.fetcher(url, { method: 'GET', headers }).catch(() => null)
       if (!res || !res.ok) return null
       const buf = await res.arrayBuffer().catch(() => null)
-      return buf ? new TextDecoder('utf-8').decode(buf) : null
+      if (!buf || buf.byteLength > MAX_HTML_BYTES) return null
+      return new TextDecoder('utf-8').decode(buf)
     }
 
     const controller = new AbortController()
@@ -319,7 +326,8 @@ export class DlsiteClient {
       ])
       if (!res.ok) return null
       const buf = await res.arrayBuffer().catch(() => null)
-      return buf ? new TextDecoder('utf-8').decode(buf) : null
+      if (!buf || buf.byteLength > MAX_HTML_BYTES) return null
+      return new TextDecoder('utf-8').decode(buf)
     } catch {
       return null
     } finally {
@@ -340,8 +348,8 @@ export class DlsiteClient {
     limit?: number
   }): Promise<StoreCatalogItem[]> {
     const page = Math.max(1, options.page)
-    const limit = Math.min(Math.max(options.limit ?? 30, 6), 50)
-    const cleanQuery = (options.query ?? '').trim()
+    const limit = Math.min(Math.max(options.limit ?? 30, 6), 45)
+    const cleanQuery = (options.query ?? '').replace(/[/\\]+/g, ' ').trim()
     const policy = options.allowAdult ? 'adult' : 'family'
     const cacheKey = `dlsite:browse:v2:${policy}:${options.mode}:${cleanQuery.toLowerCase()}:${page}:${limit}`
     const cached = this.cache.get<StoreCatalogItem[]>(cacheKey, LISTING_TTL_MS)
@@ -356,12 +364,13 @@ export class DlsiteClient {
       const rankingCacheKey = `dlsite:ranking-pool:v1:${policy}`
       let rankingPool = this.cache.get<ScrapedDlsiteEntry[]>(rankingCacheKey, LISTING_TTL_MS)
       if (rankingPool === null) {
-        const html = await this.fetchText(`${DLSITE_BASE}/${primarySite}/ranking/month?category=game`)
+        const html = await this.fetchText(
+          `${DLSITE_BASE}/${primarySite}/ranking/month?category=game`,
+          options.allowAdult
+        )
         rankingPool = html
           ? parseDlsiteListingHtml(html, primarySite, 100).filter(
-              (row) =>
-                options.allowAdult ||
-                (row.siteCategory !== 'maniax' && row.siteCategory !== 'pro' && row.siteCategory !== 'books')
+              (row) => options.allowAdult || !RESTRICTED_DLSITE_SITES.has(row.siteCategory)
             )
           : []
         if (rankingPool.length > 0) {
@@ -376,12 +385,13 @@ export class DlsiteClient {
       if (scraped.length < limit) {
         const fsrPage = Math.max(1, page - Math.floor(rankingPool.length / limit))
         const fsrHtml = await this.fetchText(
-          `${DLSITE_BASE}/${primarySite}/fsr/=/work_type%5B0%5D/ADV/work_type%5B1%5D/NVL/work_type%5B2%5D/DNV/order/trend/per_page/50/page/${fsrPage}`
+          `${DLSITE_BASE}/${primarySite}/fsr/=/work_type%5B0%5D/ADV/work_type%5B1%5D/NVL/work_type%5B2%5D/DNV/order/trend/per_page/50/page/${fsrPage}`,
+          options.allowAdult
         )
         if (fsrHtml) {
           const seenIds = new Set(scraped.map((s) => s.workId))
           for (const row of parseDlsiteListingHtml(fsrHtml, primarySite, limit + 10)) {
-            if (!options.allowAdult && (row.siteCategory === 'maniax' || row.siteCategory === 'pro' || row.siteCategory === 'books')) {
+            if (!options.allowAdult && RESTRICTED_DLSITE_SITES.has(row.siteCategory)) {
               continue
             }
             if (!seenIds.has(row.workId)) {
@@ -423,14 +433,14 @@ export class DlsiteClient {
       const pagesHtml = await Promise.all(
         candidateUrls.map(async (entry) => ({
           site: entry.site,
-          html: await this.fetchText(entry.url)
+          html: await this.fetchText(entry.url, options.allowAdult)
         }))
       )
 
       for (const { site, html } of pagesHtml) {
         if (!html) continue
         for (const row of parseDlsiteListingHtml(html, site, limit + 10)) {
-          if (!options.allowAdult && (row.siteCategory === 'maniax' || row.siteCategory === 'pro' || row.siteCategory === 'books')) {
+          if (!options.allowAdult && RESTRICTED_DLSITE_SITES.has(row.siteCategory)) {
             continue
           }
           if (!scrapedMap.has(row.workId)) {

@@ -12,7 +12,7 @@ import type {
 } from '@shared/social'
 import { STORE_BY_ID, type StoreBrowseMode, type StoreBrowseQuery, type StoreId } from '@shared/store'
 import type { ClassificationOverride, SteamConnectInput, SteamSyncOptions } from '@shared/steam'
-import type { UserFields } from '@shared/types'
+import type { Preferences, UserFields } from '@shared/types'
 import { UserFacingError } from './errors'
 
 export const isSteamLaunchUri = (value: string): boolean => /^steam:\/\/rungameid\/[1-9]\d{0,9}$/.test(value)
@@ -55,9 +55,9 @@ export function parseId(value: unknown, label = 'item'): string {
   return id
 }
 
-export function parseIdList(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > LIMITS.idList) return invalid('list')
-  return [...new Set(value.map((id) => parseId(id, 'collection')))]
+export function parseIdList(value: unknown, label = 'collection', max: number = LIMITS.idList): string[] {
+  if (!Array.isArray(value) || value.length > max) return invalid('list')
+  return [...new Set(value.map((id) => parseId(id, label)))]
 }
 
 export function parseNewGameDraft(value: unknown): NewGameDraft {
@@ -98,7 +98,9 @@ export function parseGamePatch(value: unknown): GameEntryPatch {
   }
   if ('lastPlayedAt' in value) {
     const at = value.lastPlayedAt
-    if (at !== null && (typeof at !== 'string' || Number.isNaN(Date.parse(at)))) return invalid('date')
+    if (at !== null && (typeof at !== 'string' || at.length > 64 || at.includes('\0') || Number.isNaN(Date.parse(at)))) {
+      return invalid('date')
+    }
     patch.lastPlayedAt = at as string | null
   }
   if ('playtimeMinutes' in value) {
@@ -125,7 +127,7 @@ export function parseGamePatch(value: unknown): GameEntryPatch {
     }
     if ('coverUrl' in u) user.coverUrl = localArtUrl(u.coverUrl, 'cover')
     if ('backgroundUrl' in u) user.backgroundUrl = localArtUrl(u.backgroundUrl, 'background')
-    if ('notes' in u) user.notes = text(u.notes ?? '', LIMITS.notes, 'notes')
+    if ('notes' in u && u.notes !== undefined) user.notes = text(u.notes, LIMITS.notes, 'notes')
     patch.user = user
   }
   return patch
@@ -291,7 +293,12 @@ export function parseFriendRequestAction(value: unknown): 'accept' | 'decline' |
 export function parseMessageQueryOptions(value: unknown): { limit?: number; before?: string } | undefined {
   if (value === undefined || value === null) return undefined
   if (!isRecord(value)) return invalid('message options')
-  const limit = value.limit !== undefined ? Number(value.limit) : undefined
+  let limit: number | undefined
+  if (value.limit !== undefined) {
+    const parsed = Number(value.limit)
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) return invalid('message limit')
+    limit = parsed
+  }
   const before = value.before !== undefined ? text(value.before, 64, 'cursor') : undefined
   return { limit, before }
 }
@@ -310,21 +317,42 @@ export function parseBooleanFlag(value: unknown, label = 'flag'): boolean {
   return value
 }
 
+const VALID_ABUSE_CATEGORIES = new Set<ReportAbuseInput['category']>([
+  'harassment',
+  'spam',
+  'impersonation',
+  'inappropriate',
+  'other'
+])
+
 export function parseReportAbuseInput(value: unknown): ReportAbuseInput {
   if (!isRecord(value)) return invalid('report')
-  const category = text(value.category, 40, 'category') as ReportAbuseInput['category']
+  const rawCat = text(value.category, 40, 'category') as ReportAbuseInput['category']
+  if (!VALID_ABUSE_CATEGORIES.has(rawCat)) return invalid('report category')
   return {
     targetUserId: parseId(value.targetUserId, 'user'),
     messageId: value.messageId ? parseId(value.messageId, 'message') : null,
-    category,
+    category: rawCat,
     details: text(value.details ?? '', 1500, 'report details')
   }
 }
 
 export function parseSupabaseConfigInput(value: unknown): SupabaseConfigInput {
   if (!isRecord(value) || typeof value.enabled !== 'boolean') return invalid('backend configuration')
+  const url = text(value.url ?? '', LIMITS.url, 'Supabase URL').trim()
+  if (url !== '') {
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      return invalid('Supabase URL')
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new UserFacingError('Supabase URL must use https://.')
+    }
+  }
   return {
-    url: text(value.url ?? '', LIMITS.url, 'Supabase URL'),
+    url,
     anonKey: text(value.anonKey ?? '', LIMITS.url, 'Supabase anon key'),
     enabled: value.enabled
   }
@@ -340,7 +368,7 @@ export function parseStoreBrowseQuery(value: unknown): StoreBrowseQuery {
   const query = value.query !== undefined ? text(value.query, 200, 'store search query') : undefined
   let storeFilter: StoreId | 'all' = 'all'
   if (value.storeFilter !== undefined && value.storeFilter !== 'all') {
-    if (typeof value.storeFilter !== 'string' || !(value.storeFilter in STORE_BY_ID)) {
+    if (typeof value.storeFilter !== 'string' || !Object.hasOwn(STORE_BY_ID, value.storeFilter)) {
       return invalid('store filter')
     }
     storeFilter = value.storeFilter as StoreId
@@ -381,4 +409,61 @@ export function parseStoreUrl(value: unknown): string {
   const raw = text(value, LIMITS.url, 'store link')
   if (!raw) return invalid('store link')
   return raw
+}
+
+export function parseCheckUpdateOptions(value: unknown): { includePrereleases: boolean } {
+  if (!isRecord(value) || typeof value.includePrereleases !== 'boolean') {
+    return invalid('update check options')
+  }
+  return { includePrereleases: value.includePrereleases }
+}
+
+export function parseOptionalReleaseUrl(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  return text(value, LIMITS.url, 'release link')
+}
+
+const ALLOWED_PREF_KEYS = new Set<keyof Preferences>([
+  'theme',
+  'accent',
+  'navLayout',
+  'titleFont',
+  'railCollapsed',
+  'motion',
+  'soundEnabled',
+  'soundVolume',
+  'adultConfirmed',
+  'backdropStrength',
+  'defaultSort',
+  'libraryLayout',
+  'metadataEnabled',
+  'showRestricted',
+  'minimizeOnLaunch',
+  'restoreOnExit',
+  'minimizeToTray',
+  'closeToTray',
+  'autoCheckUpdates',
+  'includeBetaUpdates',
+  'gamepadEnabled',
+  'gamepadConfirm',
+  'spoilerPreference'
+])
+
+/** Strips unknown/prototype keys and validates primitive types before saving preferences. */
+export function parsePreferencesSave(value: unknown): Preferences {
+  if (!isRecord(value)) return invalid('settings')
+  const clean: Record<string, unknown> = Object.create(null)
+  for (const key of ALLOWED_PREF_KEYS) {
+    if (!Object.hasOwn(value, key)) continue
+    const v = value[key]
+    if (typeof v === 'string') {
+      clean[key] = text(v, 40, 'setting')
+    } else if (typeof v === 'boolean') {
+      clean[key] = v
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      clean[key] = v
+    }
+  }
+  // Ensure plain object without prototype pollution for JSON serialization
+  return { ...clean } as unknown as Preferences
 }

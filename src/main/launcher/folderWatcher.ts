@@ -1,5 +1,9 @@
 import { execFile } from 'node:child_process'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
+
+const POWERSHELL_EXE = process.env['SystemRoot']
+  ? join(process.env['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  : 'powershell.exe'
 
 /**
  * Checks whether any running process was started from inside `folderPath`.
@@ -29,10 +33,14 @@ export const probeWindowsFolderActivity: FolderProbe = (folderPath: string): Pro
   }
   return new Promise<boolean>((resolve) => {
     execFile(
-      'powershell.exe',
+      POWERSHELL_EXE,
       ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', PROBE_SCRIPT],
       {
-        env: { ...process.env, VNSTATION_WATCH_DIR: folderPath },
+        env: {
+          SystemRoot: process.env['SystemRoot'] ?? 'C:\\Windows',
+          PATH: process.env['PATH'] ?? '',
+          VNSTATION_WATCH_DIR: folderPath
+        },
         windowsHide: true,
         timeout: 4_000
       },

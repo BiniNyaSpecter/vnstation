@@ -218,8 +218,10 @@ function useGamepadNavigation(): void {
             if (activateFocused() && wasSelect) playSound('select')
           } else if (action.type === 'back') {
             if (menuOpen) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-            else if (modalOpen) state.closeDialog()
-            else state.goBack()
+            else if (modalOpen) {
+              if (state.dialog !== null) state.closeDialog()
+              else (document.querySelector('dialog[open]') as HTMLDialogElement | null)?.close()
+            } else state.goBack()
           } else if (!modalOpen && !menuOpen && action.type === 'play' && state.selectedGameId) {
             void state.launchGame(state.selectedGameId)
           } else if (!modalOpen && !menuOpen && action.type === 'favorite' && state.selectedGameId) {
@@ -297,7 +299,11 @@ function useAppearance(): void {
     root.dataset.motion = prefs.motion
     root.dataset.titleFont = prefs.titleFont
     configureSound({ enabled: prefs.soundEnabled, volume: prefs.soundVolume })
-    root.style.setProperty('--accent', ACCENTS[prefs.accent].value)
+    const accentDef = ACCENTS[prefs.accent]
+    root.style.setProperty(
+      '--accent',
+      prefs.theme === 'daylight' ? accentDef.lightValue : accentDef.value
+    )
     root.style.setProperty('--backdrop-strength', String(prefs.backdropStrength))
   }, [prefs])
 }

@@ -8,12 +8,12 @@ export const THEMES: Record<ThemeId, { label: string }> = {
   daylight: { label: 'Daylight (Warm Paper)' }
 }
 
-export const ACCENTS: Record<AccentId, { label: string; value: string }> = {
-  periwinkle: { label: 'Periwinkle', value: '#9db4ff' },
-  sakura: { label: 'Sakura', value: '#f2a0bd' },
-  jade: { label: 'Jade', value: '#6fd6b4' },
-  lantern: { label: 'Lantern', value: '#f0b765' },
-  coral: { label: 'Coral', value: '#ff8f7a' }
+export const ACCENTS: Record<AccentId, { label: string; value: string; lightValue: string }> = {
+  periwinkle: { label: 'Periwinkle', value: '#9db4ff', lightValue: '#3b5bdb' },
+  sakura: { label: 'Sakura', value: '#f2a0bd', lightValue: '#c2255c' },
+  jade: { label: 'Jade', value: '#6fd6b4', lightValue: '#099268' },
+  lantern: { label: 'Lantern', value: '#f0b765', lightValue: '#c26d0a' },
+  coral: { label: 'Coral', value: '#ff8f7a', lightValue: '#c92a2a' }
 }
 
 export const DEFAULT_PREFS: Preferences = {
@@ -33,6 +33,10 @@ export const DEFAULT_PREFS: Preferences = {
   showRestricted: false,
   minimizeOnLaunch: false,
   restoreOnExit: true,
+  minimizeToTray: false,
+  closeToTray: false,
+  autoCheckUpdates: true,
+  includeBetaUpdates: true,
   gamepadEnabled: true,
   gamepadConfirm: 'south',
   spoilerPreference: 'hide'
@@ -74,6 +78,10 @@ export function sanitizePrefs(raw: unknown): Preferences {
     showRestricted: input.adultConfirmed === true && input.showRestricted === true,
     minimizeOnLaunch: typeof input.minimizeOnLaunch === 'boolean' ? input.minimizeOnLaunch : DEFAULT_PREFS.minimizeOnLaunch,
     restoreOnExit: typeof input.restoreOnExit === 'boolean' ? input.restoreOnExit : DEFAULT_PREFS.restoreOnExit,
+    minimizeToTray: typeof input.minimizeToTray === 'boolean' ? input.minimizeToTray : DEFAULT_PREFS.minimizeToTray,
+    closeToTray: typeof input.closeToTray === 'boolean' ? input.closeToTray : DEFAULT_PREFS.closeToTray,
+    autoCheckUpdates: typeof input.autoCheckUpdates === 'boolean' ? input.autoCheckUpdates : DEFAULT_PREFS.autoCheckUpdates,
+    includeBetaUpdates: typeof input.includeBetaUpdates === 'boolean' ? input.includeBetaUpdates : DEFAULT_PREFS.includeBetaUpdates,
     gamepadEnabled: typeof input.gamepadEnabled === 'boolean' ? input.gamepadEnabled : DEFAULT_PREFS.gamepadEnabled,
     gamepadConfirm: input.gamepadConfirm === 'east' ? 'east' : 'south',
     spoilerPreference:

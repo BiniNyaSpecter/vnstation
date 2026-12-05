@@ -13,11 +13,10 @@ import { collectFacets, filterGames, SORT_OPTIONS, sortGames } from '@renderer/l
 import { useAppStore } from '@renderer/state/appStore'
 import { useSelectedGame, useVisibleGames } from '@renderer/state/hooks'
 
-export type LibraryScope = 'all' | 'recent' | 'favorites' | 'collection'
+export type LibraryScope = 'all' | 'favorites' | 'collection'
 
 const TITLES: Record<LibraryScope, string> = {
   all: 'My library',
-  recent: 'Recently played',
   favorites: 'Favorites',
   collection: ''
 }
@@ -35,7 +34,7 @@ export function LibraryView({ scope, collection }: { scope: LibraryScope; collec
   const goBack = useAppStore((state) => state.goBack)
   const openDialog = useAppStore((state) => state.openDialog)
 
-  const [sort, setSort] = useState<SortKey>(scope === 'recent' ? 'recentlyPlayed' : defaultSort)
+  const [sort, setSort] = useState<SortKey>(defaultSort)
   const [genre, setGenre] = useState('')
   const [language, setLanguage] = useState('')
 
@@ -45,7 +44,7 @@ export function LibraryView({ scope, collection }: { scope: LibraryScope; collec
       filterGames(visible, {
         showRestricted: true, // `visible` already honours the content filter
         favoritesOnly: scope === 'favorites',
-        playedOnly: scope === 'recent',
+        playedOnly: false,
         gameIds: collection ? new Set(collection.gameIds) : null
       }),
     [visible, scope, collection]
@@ -68,7 +67,20 @@ export function LibraryView({ scope, collection }: { scope: LibraryScope; collec
   if (visible.length === 0) return <FirstRun />
 
   const body = (() => {
-    if (results.length === 0) return <NoResults scope={scope} narrowed={narrowed} onClear={clearFilters} />
+    if (results.length === 0) {
+      return (
+        <NoResults
+          scope={scope}
+          narrowed={narrowed}
+          onClear={clearFilters}
+          onManageCollection={
+            collection
+              ? () => openDialog({ type: 'collection-games', collectionId: collection.id })
+              : undefined
+          }
+        />
+      )
+    }
     if (layout === 'shelf' && selected) {
       return (
         <>
@@ -92,6 +104,7 @@ export function LibraryView({ scope, collection }: { scope: LibraryScope; collec
               <Menu
                 label="Collection options"
                 items={[
+                  { id: 'manage-games', label: 'Add or remove games', icon: 'collections', onSelect: () => openDialog({ type: 'collection-games', collectionId: collection.id }) },
                   { id: 'rename', label: 'Rename or edit', icon: 'edit', onSelect: () => openDialog({ type: 'collection-form', collectionId: collection.id }) },
                   { id: 'delete', label: 'Delete collection', icon: 'trash', danger: true, onSelect: () => openDialog({ type: 'delete-collection', collectionId: collection.id }) }
                 ]}
@@ -99,6 +112,23 @@ export function LibraryView({ scope, collection }: { scope: LibraryScope; collec
             )}
           </div>
           <div className="lib__controls">
+            {collection ? (
+              <Button
+                variant="ghost"
+                icon="plus"
+                onClick={() => openDialog({ type: 'collection-games', collectionId: collection.id })}
+              >
+                Manage games
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                icon="collections"
+                onClick={() => openDialog({ type: 'collection-games', collectionId: null })}
+              >
+                Add to collections
+              </Button>
+            )}
             <Select label="Sort by" value={sort} onChange={(value) => setSort(value as SortKey)} options={SORT_OPTIONS.map((o) => ({ value: o.key, label: o.label }))} />
             <Select label="Genre or tag" value={genre} onChange={setGenre} options={[{ value: '', label: 'All genres' }, ...facets.genres.map((g) => ({ value: g, label: `${g} (${facets.genreCounts[g]})` }))]} />
             <Select label="Language" value={language} onChange={setLanguage} options={[{ value: '', label: 'All languages' }, ...facets.languages.map((l) => ({ value: l, label: l }))]} />
@@ -120,7 +150,17 @@ export function LibraryView({ scope, collection }: { scope: LibraryScope; collec
   )
 }
 
-function NoResults({ scope, narrowed, onClear }: { scope: LibraryScope; narrowed: boolean; onClear: () => void }) {
+function NoResults({
+  scope,
+  narrowed,
+  onClear,
+  onManageCollection
+}: {
+  scope: LibraryScope
+  narrowed: boolean
+  onClear: () => void
+  onManageCollection?: () => void
+}) {
   if (narrowed) {
     return (
       <EmptyState
@@ -134,8 +174,18 @@ function NoResults({ scope, narrowed, onClear }: { scope: LibraryScope; narrowed
   if (scope === 'favorites') {
     return <EmptyState icon="heart" title="No favorites yet" description="Press the heart on any game to keep it here for quick access." />
   }
-  if (scope === 'recent') {
-    return <EmptyState icon="recent" title="Nothing played yet" description="Games you play will show up here, most recent first." />
-  }
-  return <EmptyState icon="collections" title="This collection is empty" description="None of its games are visible right now." />
+  return (
+    <EmptyState
+      icon="collections"
+      title="This collection is empty"
+      description="None of its games are visible right now."
+      actions={
+        onManageCollection ? (
+          <Button variant="primary" icon="plus" onClick={onManageCollection}>
+            Add games to collection
+          </Button>
+        ) : undefined
+      }
+    />
+  )
 }

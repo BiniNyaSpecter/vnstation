@@ -21,22 +21,35 @@ export function CollectionFormDialog() {
 function CollectionForm({ collection, onClose }: { collection: Collection | undefined; onClose: () => void }) {
   const createCollection = useAppStore((state) => state.createCollection)
   const updateCollection = useAppStore((state) => state.updateCollection)
+  const openDialog = useAppStore((state) => state.openDialog)
   const [name, setName] = useState(collection?.name ?? '')
   const [description, setDescription] = useState(collection?.description ?? '')
   const [busy, setBusy] = useState(false)
 
-  async function submit(event: FormEvent): Promise<void> {
+  async function submit(event: FormEvent, openPickerAfter = false): Promise<void> {
     event.preventDefault()
     if (!name.trim() || busy) return
     setBusy(true)
     const input = { name, description: description.trim() || null }
-    const saved = collection ? await updateCollection(collection.id, input) : (await createCollection(input)) !== null
+    if (collection) {
+      const saved = await updateCollection(collection.id, input)
+      setBusy(false)
+      if (saved) onClose()
+      return
+    }
+    const created = await createCollection(input)
     setBusy(false)
-    if (saved) onClose()
+    if (created) {
+      if (openPickerAfter) {
+        openDialog({ type: 'collection-games', collectionId: created.id })
+      } else {
+        onClose()
+      }
+    }
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)}>
+    <form onSubmit={(event) => void submit(event, false)}>
       <DialogBody>
         <label className="field">
           <span className="field__label">Name</span>
@@ -49,6 +62,16 @@ function CollectionForm({ collection, onClose }: { collection: Collection | unde
       </DialogBody>
       <DialogActions>
         <Button variant="ghost" nav={false} onClick={onClose}>Cancel</Button>
+        {!collection && (
+          <Button
+            variant="ghost"
+            nav={false}
+            disabled={!name.trim() || busy}
+            onClick={(event) => void submit(event, true)}
+          >
+            Create &amp; add games
+          </Button>
+        )}
         <Button variant="primary" type="submit" nav={false} disabled={!name.trim() || busy}>
           {collection ? 'Save' : 'Create collection'}
         </Button>
